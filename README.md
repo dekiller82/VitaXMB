@@ -61,12 +61,13 @@
 
 - **Game** lists every installed title and homebrew bubble (and your saved data), reads each app's own LiveArea artwork, and starts it. *Information* shows title, ID, version and location.
 - **Last played:** the game you started last sits under Memory Stick with the PSP's UMD icon, like the disc in a PSP's drive. Move the cursor onto it and the disc gives way to the game's own landscape picture (and, for a PSP game, its video and sound), the way the PSP's XMB does it. Select it to start the game again.
-- **All your PSP and PS1 games, with or without a bubble.** Every ISO / CSO in `ux0:pspemu/ISO` and every `EBOOT.PBP` in `ux0:pspemu/PSP/GAME` is listed in *Game* under its real name, with its ICON0 and PIC1 artwork, whether or not Adrenaline made a LiveArea bubble for it. Resting on one plays its **ICON1.PMF video and SND0.AT3 sound**, like the PSP's XMB (see [PSP games](#psp-games)).
+- **All your PSP and PS1 games, with or without a bubble.** Every ISO / CSO in `ux0:pspemu/ISO` and every `EBOOT.PBP` in `ux0:pspemu/PSP/GAME` is listed in *Game* under its real name, with its ICON0 and PIC1 artwork, whether or not Adrenaline made a LiveArea bubble for it (CSO version 1 and 2). Resting on one plays its **ICON1.PMF video and SND0.AT3 sound**, like the PSP's XMB (see [PSP games](#psp-games)).
 - **The PSP's own languages.** *Settings > System Settings > System Language* switches VitaXMB between the 12 languages of the PSP (Japanese, English, French, Spanish, German, Italian, Dutch, Portuguese, Russian, Korean, Traditional and Simplified Chinese), or follows the Vita's language (*Automatic*). The texts come from the PSP firmware's own language tables; only VitaXMB's own settings are translated by hand. Game, save, music and video titles are never translated (see [Languages](#languages)).
 - **Game boot movie.** Starting a game plays the PSP's own game boot movie, with the start-game jingle and a logo laid over it, and then starts the game. The logo is **PSV / PlayStation Vita** by default; *Game Boot Logo* in *Settings > VitaXMB Settings* switches it to the PSP's own picture (**PSP / PlayStation Portable**).
 - **The PS button stays out of the way inside VitaXMB:** it no longer drops to the LiveArea, like the PSP's XMB (a long press still opens the Vita's quick menu). Leave VitaXMB with *Exit to LiveArea* in Settings.
 - **Touch screen** support for the whole XMB (see [Controls](#controls)).
-- **NoLiveArea plugin (beta):** an optional plugin, offered at the first start, that keeps the LiveArea out of sight: VitaXMB opens by itself when the Vita turns on, the screen stays black while a game loads, and VitaXMB comes back when a game closes (see [NoLiveArea plugin](#nolivearea-plugin-beta)).
+- **NoLiveArea plugin (beta):** one optional plugin, offered at the first start, in place of three: VitaXMB opens by itself when the Vita turns on, the LiveArea stays out of sight while a game loads and when it closes, and the lock screen can be skipped (see [NoLiveArea plugin](#nolivearea-plugin-beta)).
+- **Make it yours:** a wave colour of your own (RGB or hex), Cross or Circle as the confirm button, and the core of each retro game or system.
 - **Columns of your own:** rename, reorder, hide and add columns and folders, and sort your apps into them (see [Columns, folders and moving apps](#columns-folders-and-moving-apps), which has a short tutorial). With a theme that has no picture for them, those columns appear as folders under Memory Stick: see the warning there.
 - **Retro and PSM games.** The ROMs of your RetroArch playlists and RetroFlow folders can be placed in a folder per system under Emulators, a column per system, or one Retro column, and start through RetroArch or Emu4Vita+; PlayStation Mobile games are listed too (see [Retro games and PSM games](#retro-games-and-psm-games)).
 - **Hide categories** you don't use (Photo, Music, Video, Network, Emulators, Utilities) in *Settings > VitaXMB Settings*; the bar closes up and left/right skip them.
@@ -111,11 +112,13 @@
 | **Circle** | Back, close a page or dialog |
 | **Triangle** | Options (on a game, a folder, saved data, or any row of a column) |
 
+The table shows the default. *Settings > VitaXMB Settings > Confirm Button* swaps **Cross** and **Circle** everywhere in VitaXMB; the system keyboard and dialogs keep following the Vita.
+
 **Touch screen.** Everything also works with a finger:
 
 - **Drag up or down** scrolls the list, **drag left or right** changes the category; in a folder or a Settings page a swipe to the right goes back.
 - **Tap** a row to select it and tap it again to open or start it; tap a category icon to go there; tap the arrow or the column at the left to go back.
-- **Press and hold** a row for its Options. In the Options panel tap an entry (a tap outside closes it); in a dialog tap **Yes** or **No**; a tap closes an information page.
+- **Press and hold** a row for its Options. In the Options panel tap an entry (a tap outside closes it); in a dialog tap **Yes** or **No**; a tap closes an information page. In the side lists (colour, theme, core, confirm button) tap a row to select it and tap it again to confirm; in **Custom color** drag the bars or tap the colour to type a hex code.
 
 Music player: **Cross** play/pause, **L / R** previous/next track, **Left / Right** seek 10 s, **Circle** leave the player (the music keeps playing).
 
@@ -131,9 +134,9 @@ VitaXMB is an *unsafe* homebrew (it reads other apps' folders and launches other
 
 ## Starting VitaXMB when the Vita turns on
 
-Two small community plugins make VitaXMB the first thing you see: **AutoBoot** starts an app as soon as the Vita has booted, and **NoLockScreen** removes the swipe-to-unlock screen. Neither is part of VitaXMB and both are optional.
+**The easy way: the NoLiveArea plugin.** It comes with VitaXMB and does it all by itself: install it with *Settings > VitaXMB Settings > No LiveArea Plugin (beta)*, turn on *Skip Lock Screen* if you want no lock screen, and restart. VitaXMB then opens about 8 seconds after the Vita turns on. You need no other plugin: if **AutoBoot** or **NoLockScreen** are installed, VitaXMB switches them off in your taiHEN config and brings them back when you remove NoLiveArea. See [NoLiveArea plugin](#nolivearea-plugin-beta).
 
-**Using the NoLiveArea plugin?** VitaXMB's own [NoLiveArea plugin](#nolivearea-plugin-beta) also starts VitaXMB about 8 seconds after the Vita turns on, so AutoBoot becomes optional; keeping it as a fallback does no harm (the plugin skips its launch once an app is already running). It can also skip the lock screen (*Skip Lock Screen*), so NoLockScreen is not needed either: while NoLiveArea is installed VitaXMB switches AutoBoot and NoLockScreen off in your taiHEN config, and removing NoLiveArea brings them back.
+**Without it,** two small community plugins do the same: **AutoBoot** starts an app as soon as the Vita has booted, and **NoLockScreen** removes the swipe-to-unlock screen. Neither is part of VitaXMB.
 
 **1. Install the plugins.** The easiest way is [**AutoPlugin 2**](https://github.com/ONElua/AutoPlugin2), a plugin manager: install AutoBoot and NoLockScreen through it and it registers them for you, so you do not have to edit `tai/config.txt`. Both are also on [VitaDB](https://www.rinnegatamante.eu/vitadb/#/).
 
@@ -220,6 +223,7 @@ VitaXMB lists the PSP and PS1 games Adrenaline can run, even those that have no 
 - **Video and sound:** a game's `ICON1.PMF` replaces its icon while the cursor rests on it, and its `SND0.AT3` plays as music, as on the PSP. It is read straight from the ISO / CSO / PBP.
 - **Starting a game without a bubble:** Adrenaline 8 has no way to start an ISO by itself, so VitaXMB uses Adrenaline's *Autorun*: it puts a small PSP program (`ux0:pspemu/PSP/GAME/BOOT/EBOOT.PBP`) in place, sets Adrenaline's start-program option, and starts Adrenaline. The PSP program mounts the game and starts it. VitaXMB puts Adrenaline's option back the next time it starts. If you have the AdrBubbleBooter modules installed, VitaXMB uses a bubble for the games that have one.
 - Adrenaline's own LiveArea bubbles keep working as before.
+- **New games join the others.** If more than half of your PSP games (or of your PS1 games) are in one column or folder, a game that shows up for the first time goes there too; otherwise it appears in *Game > Memory Stick™*. A game you move back yourself stays where you put it.
 
 ## Languages
 
@@ -272,7 +276,7 @@ An experimental *Decrypt Artwork (beta)* setting (off by default, asks for confi
 
 ## Columns, folders and moving apps
 
-**Warning: columns of your own, and the extra columns, do not work with every custom theme.** A PSP theme is made for the PSP's six columns. A theme that paints the whole category bar (full-height panels or strips, such as the Xbox 360 and Euphoria style themes) has no picture for Emulators, Utilities or a column you made: while such a theme is on, those columns are hidden and each one appears as a **folder under Game > Memory Stick™** instead (its own folders are folders inside it, and its apps are in it). Other themes show the new columns with VitaXMB's own icons, which will not match the theme's artwork. Reordering or renaming columns can also make a theme's painted look wrong. If a theme looks broken, switch it off (*Settings > Theme Settings > Custom Theme > Off*) or keep to the six standard columns.
+**Warning: columns of your own, and the extra columns, do not work with every custom theme.** A PSP theme is made for the PSP's six columns. A theme that paints the whole category bar (full-height panels or strips, such as the Xbox 360 and Euphoria style themes) has no picture for Emulators, Utilities or a column you made: while such a theme is on, those columns are hidden and each one appears as a **folder under Game > Memory Stick™** instead (its own folders are folders inside it, and its apps are in it). Other themes show these columns with the theme's own **Game** icon, so they match; the pictures you chose for them come back when the theme is off. Reordering or renaming columns can also make a theme's painted look wrong. If a theme looks broken, switch it off (*Settings > Theme Settings > Custom Theme > Off*) or keep to the six standard columns.
 
 ### Tutorial: tidy your Vita in a few minutes
 
@@ -533,7 +537,7 @@ updater/main.c            the small installer app (VitaXMB Updater)
 psp/launcher/             the small PSP program that starts a game for Adrenaline (built with pspdev into assets/psp/vxmbboot.pbp)
 assets/lang/              the language files (one per PSP language), made by tools/lang
 assets/psp/               the PSP boot intro resource, the game boot movie (gameboot.h264) and the Vita boot logo (psv_logo.png); music/ and video/: the PSP's list and control-panel pictures at native size
-plugin/nolivearea/        the NoLiveArea taiHEN plugin (the built file is assets/plugin/NoLiveArea.suprx)
+plugin/nolivearea/        the NoLiveArea taiHEN plugin, with the lock screen patch in lockscreen_pattern.c (the built file is assets/plugin/NoLiveArea.suprx)
 sce_sys/                  bubble icon and LiveArea files of the VitaXMB app itself
 assets/font.otf           baseline-normalised UI font
 assets/icons/             PSP-style XMB icons (PNG, 128 px; the Settings wrench badge is 56 px)
@@ -562,7 +566,7 @@ Every release has its own notes and VPK on the [Releases page](https://github.co
 
 **Fixed**
 
-- **CSO games that were missing from the list now show.** Files from some compressors were silently left out; CSO version 2 is read too, and a file that cannot be read is listed under its file name.
+- **CSO games that were missing from the list now show.** Files from some compressors were silently left out; CSO version 2 is read too, and a file that cannot be read is listed under its file name. If your PSP or PS1 games are already in a column or folder, the games that were missing go there too, as do games you add later.
 - **Added columns match a PSP theme.** While a theme is on, Emulators, Utilities and your own columns use the theme's Game icon.
 - Colour, theme and button lists: a tap picks the row you touched, a second tap confirms it.
 
@@ -829,7 +833,7 @@ First release.
 
 ## Known issues
 
-- **Custom themes and columns of your own.** Themes that paint the whole category bar (Xbox 360 and Euphoria style) cannot show Emulators, Utilities or columns you made; they appear as folders under Game > Memory Stick™ while such a theme is on, and other themes show those columns with VitaXMB's icons, which do not match the theme. Turn the theme off to see your columns.
+- **Custom themes and columns of your own.** Themes that paint the whole category bar (Xbox 360 and Euphoria style) cannot show Emulators, Utilities or columns you made; they appear as folders under Game > Memory Stick™ while such a theme is on. Other themes show those columns with the theme's Game icon. Turn the theme off to see your own pictures again.
 - **Starting a game shows the Vita's LiveArea bubble transition** before the game appears. The system draws it whenever one app starts another, so no launcher (VitaShell and vita-launcher included) can skip it; only a shell-level plugin could. VitaXMB's own [NoLiveArea plugin](#nolivearea-plugin-beta) is that plugin: with it installed the bubble transition stays out of sight (the screen stays black while the game loads).
 - **System apps cannot be started by title ID** from an app (the Vita shows error `C2-12570-5`). VitaXMB therefore opens them through their own URI schemes (`wbapp0:` Browser, `settings_dlg:` Settings, `psns:` PlayStation Store, `pspy:` Party, `psnmsg:` Messages, `near:` Near, `photo:`, `music:`, `video:`). The Browser and the Settings pages are confirmed to work; the others come from a working third-party launcher but have not been tried on every setup.
 - **Retro games are built from RetroFlow Launcher's launch method and could not be tried on every setup.** A game starts RetroArch or Emu4Vita+ with the core and the file as parameters of the app's URI. If the emulator only opens without the game, its version does not take those parameters (RetroFlow recommends RetroArch 1.9.4 and Emu4Vita+ 0.71 or newer). PSM games are listed from `ux0:psm` and the LiveArea database and have not been tried on a console with PSM titles.
@@ -856,6 +860,8 @@ VitaXMB is released under the **GNU GPL v3** (see `LICENSE`).
 - [mbed TLS](https://github.com/Mbed-TLS/mbedtls) for the update download (Apache-2.0 / GPL-2.0-or-later).
 - [retroarch-assets](https://github.com/libretro/retroarch-assets) by the libretro team (CC BY 4.0): the monochrome system icons (`xmb/monochrome`) are the outlines of the retro systems' icons in `assets/icons/tex_sys_*.png`. They were recoloured and bevelled, and their small details were left out, by `tools/make_system_icons.py`.
 - [VitaShell](https://github.com/TheOfficialFloW/VitaShell) by TheFloW (GPL-3.0) and [CopyIcons](https://github.com/cy33hc/copyicons) by cy33hc (GPL-3.0): the user-module header, the import stub and the PFS-mount approach used for artwork decryption, and the way packages are installed (system installer plus a helper app, as in VitaShell's own updater).
+- [NoLockScreen](https://github.com/devnoname120/NoLockScreen) by devnoname120 (GPL-3.0), after TheFloW's [VitaTweaks](https://github.com/TheOfficialFloW/VitaTweaks): the lock screen patch and the code that finds where to apply it, used by NoLiveArea's *Skip Lock Screen*.
+- [RetroFlow Launcher](https://github.com/jimbob4000/RetroFlow-Launcher) by jimbob4000: the list of RetroArch and Emu4Vita+ cores for each system, and the ways of starting them.
 - [vita-uriCaller](https://github.com/Freakler/vita-uriCaller) for the list of system URIs.
 - [VitaOS](https://github.com/hotdog-face/VitaOS) by hotdog-face (GPL-3.0): its shell plugin `plugin/vitaos_ps.c` was the reference for the polling safety net of the NoLiveArea plugin (asking the shell for the running apps with the `...ForShell` calls and treating a game as gone only when neither its title ID nor its process resolves), for the marker file that says a game was started from the launcher (with a time window), for the longer settle time for Adrenaline and RetroFlow's PSP launcher, for starting an app by URI a second time when the first only opens its LiveArea page, and for holding the PS button lock in the launcher.
 - [CXMB](https://github.com/PSP-Archive/CXMB) and the PSP homebrew community's documentation of the `.ctf` / `.ptf` theme format, the RCO resource format (RCOMage by ZiNgA BuRgA and Youness Alaoui, for its attribute tables) and the PGF font format (as read by [PPSSPP](https://github.com/hrydgard/ppsspp)).

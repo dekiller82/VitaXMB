@@ -86,6 +86,23 @@ static void psp_utf8_fix(char *s)
 	}
 }
 
+/* The CSO files that versions before 1.11.0 could not open, and so never listed (path hashes). */
+#define PSP_HIDDEN_MAX 1024
+static uint32_t psp_was_hidden[PSP_HIDDEN_MAX];
+static int psp_n_was_hidden;
+
+static void psp_note_old_reader(const char *path)
+{
+	SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+	if (fd < 0) return;
+	uint8_t h[24];
+	int n = sceIoRead(fd, h, sizeof(h));
+	sceIoClose(fd);
+	if (n != (int)sizeof(h) || memcmp(h, "CISO", 4)) return;
+	if ((pt_rd32(h + 4) < 24 || pt_rd32(h + 16) > 0x10000) && psp_n_was_hidden < PSP_HIDDEN_MAX)       /* what the old reader turned down */
+		psp_was_hidden[psp_n_was_hidden++] = psp_hash(path);
+}
+
 static void psp_add_game(const char *path, const char *fallback_name)
 {
 	if (psp_bubble_for(path)) return;                                 /* its bubble is in the list already */
@@ -122,6 +139,7 @@ static void psp_add_game(const char *path, const char *fallback_name)
 static void scan_psp_games(void)
 {
 	psp_find_bubbles();
+	psp_n_was_hidden = 0;
 	SceIoDirent e;
 	SceUID d = sceIoDopen("ux0:pspemu/ISO");
 	if (d >= 0) {
@@ -131,6 +149,7 @@ static void scan_psp_games(void)
 				char path[256], name[64];
 				snprintf(path, sizeof(path), "ux0:pspemu/ISO/%s", e.d_name);
 				snprintf(name, sizeof(name), "%.*s", (int)(strrchr(e.d_name, '.') - e.d_name) > 60 ? 60 : (int)(strrchr(e.d_name, '.') - e.d_name), e.d_name);
+				if (has_ci(e.d_name, ".cso")) psp_note_old_reader(path);
 				psp_add_game(path, name);
 			}
 			memset(&e, 0, sizeof(e));

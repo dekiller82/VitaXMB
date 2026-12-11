@@ -143,6 +143,82 @@ static int sw_folder(const char *name, const char *icon, int col)
 	return f;
 }
 
+/* ---- new PSP and PS1 games join the others ----
+ * A game of Adrenaline's folders that appears for the first time goes where most games of its kind (PSP, or PS1) already are, so a
+ * sorted library stays sorted. ux0:data/VitaXMB/psp_seen.bin remembers which games have been listed: one you moved back to Game
+ * is not moved again. Without that file (the first start of this version) only the CSO files that earlier versions could not list
+ * count as new. */
+#define PSP_SEEN_PATH CONFIG_DIR "/psp_seen.bin"
+#define PSP_SEEN_MAX 4096
+
+static int psp_in(const uint32_t *set, int n, uint32_t h)
+{
+	for (int i = 0; i < n; i++) if (set[i] == h) return 1;
+	return 0;
+}
+
+static void psp_place_new(void)
+{
+	static uint32_t seen[PSP_SEEN_MAX];
+	int n_seen = 0, had_file = 0;
+	SceUID fd = sceIoOpen(PSP_SEEN_PATH, SCE_O_RDONLY, 0);
+	if (fd >= 0) {
+		int n = sceIoRead(fd, seen, sizeof(seen));
+		sceIoClose(fd);
+		n_seen = n > 0 ? n / 4 : 0;
+		had_file = 1;
+	}
+	static unsigned char fresh[GAME_MAX];
+	int any = 0;
+	for (int i = 0; i < n_all; i++) {
+		const Item *it = &all_apps[i];
+		fresh[i] = 0;
+		if (!it->path[0]) continue;
+		uint32_t h = psp_hash(it->path);
+		fresh[i] = had_file ? !psp_in(seen, n_seen, h) : psp_in(psp_was_hidden, psp_n_was_hidden, h);
+		any |= fresh[i];
+	}
+
+	int placed = 0;
+	for (int kind = SW_PSP; any && kind <= SW_PS1; kind++) {
+		/* where the games of this kind already listed are: a column, and a folder in it */
+		static short in_col[CAT_COUNT], in_folder[MAX_FOLDERS];
+		memset(in_col, 0, sizeof(in_col));
+		memset(in_folder, 0, sizeof(in_folder));
+		int total = 0, wanted = 0;
+		for (int i = 0; i < n_all; i++) wanted |= fresh[i] && all_apps[i].path[0] && sw_row_of(&all_apps[i]) == kind;
+		if (!wanted) continue;
+		for (int i = 0; i < n_all; i++) {
+			const Item *it = &all_apps[i];
+			if (fresh[i] || !(it->path[0] || !strncmp(it->id, "PSPEMU", 6)) || sw_row_of(it) != kind) continue;
+			total++;
+			int e = app_entry(it->id);
+			if (e < 0) continue;
+			int f = assign[e].folder, c = f >= 0 ? folder_col[f] : assign[e].col;
+			if (f >= 0) in_folder[f]++;
+			if (c != CAT_GAME) in_col[c]++;
+		}
+		int col = -1, folder = -1;
+		for (int f = 0; f < n_folders; f++) if (in_folder[f] * 2 > total) { folder = f; col = folder_col[f]; }
+		for (int c = 0; col < 0 && c < CAT_COUNT; c++) if (in_col[c] * 2 > total && col_exists(c)) col = c;
+		if (col < 0) continue;                                          /* most of them are in Game: that is where new ones go anyway */
+		for (int i = 0; i < n_all; i++)
+			if (fresh[i] && sw_row_of(&all_apps[i]) == kind && app_entry(all_apps[i].id) < 0) { app_place(all_apps[i].id, col, folder); placed++; }
+	}
+	if (placed) folders_save();
+
+	int grew = !had_file;
+	for (int i = 0; i < n_all && n_seen < PSP_SEEN_MAX; i++) {
+		if (!all_apps[i].path[0]) continue;
+		uint32_t h = psp_hash(all_apps[i].path);
+		if (!psp_in(seen, n_seen, h)) { seen[n_seen++] = h; grew = 1; }
+	}
+	if (grew) {
+		fd = sceIoOpen(PSP_SEEN_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+		if (fd >= 0) { sceIoWrite(fd, seen, (SceSize)n_seen * 4); sceIoClose(fd); }
+	}
+}
+
 /* Moves the apps of the ticked kinds and the retro games of the ticked systems. Returns how many moved; *no_place counts the kinds and systems that found
  * no free column or folder. */
 static int sw_apply(int *no_place)
