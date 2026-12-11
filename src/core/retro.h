@@ -12,6 +12,7 @@
  * the same two URIs RetroFlow Launcher builds. The core of a playlist game is the playlist's own, else the recommended one of the system. */
 
 #include <ctype.h>
+#include "retro_cores.h"
 
 typedef struct {
 	const char *db;          /* the libretro name of the system: the playlist's file name, and the folder of RetroArch's thumbnails */
@@ -436,8 +437,8 @@ static int rf_lookup(const char *file, const char *key, char *out, size_t n)
 	return ok;
 }
 
-/* The core RetroFlow would use for this game, 1 when the user chose one there (see above). */
-static int retro_rf_core(const RetroRec *r, const RetroSys *d, char *out, size_t n)
+/* The core the user set in RetroFlow for this one game. */
+static int retro_rf_game_core(const RetroRec *r, char *out, size_t n)
 {
 	char alt[220];
 	const char *ro = r->rom;
@@ -446,6 +447,12 @@ static int retro_rf_core(const RetroRec *r, const RetroSys *d, char *out, size_t
 	else if (!strncmp(ro, "ux0:", 4)) snprintf(alt, sizeof(alt), "ux0:/%s", ro + 4);
 	else alt[0] = 0;
 	if (alt[0] && rf_lookup(RF_OVERRIDE_FILE, alt, out, n)) return 1;
+	return 0;
+}
+
+/* The core the user set in RetroFlow for the whole system (see above). */
+static int retro_rf_sys_core(const RetroSys *d, char *out, size_t n)
+{
 	const char *id = retro_rf_id(d);
 	if (id && rf_lookup(RF_GLOBAL_FILE, id, out, n)) {
 		for (size_t i = 0; i < sizeof(rf_default_core) / sizeof(rf_default_core[0]); i++)
@@ -455,6 +462,120 @@ static int retro_rf_core(const RetroRec *r, const RetroSys *d, char *out, size_t
 	return 0;
 }
 
+/* ---- the user's own choice of core (Options on a retro game) ----
+ * ux0:data/VitaXMB/cores.txt, one "key|core" a line; the key is a game's id, or "S:<system>" for all of a system's games. */
+#define CORES_FILE CONFIG_DIR "/cores.txt"
+#define CORE_SEL_MAX 256
+
+static struct { char key[72]; char core[48]; } core_sel[CORE_SEL_MAX];
+static int n_core_sel = -1;
+
+static void cores_load(void)
+{
+	if (n_core_sel >= 0) return;
+	n_core_sel = 0;
+	FILE *f = fopen(CORES_FILE, "rb");
+	if (!f) return;
+	char l[160];
+	while (n_core_sel < CORE_SEL_MAX && fgets(l, sizeof(l), f)) {
+		l[strcspn(l, "\r\n")] = 0;
+		char *bar = strrchr(l, '|');
+		if (!bar || bar == l || !bar[1]) continue;
+		*bar = 0;
+		snprintf(core_sel[n_core_sel].key, sizeof(core_sel[0].key), "%s", l);
+		snprintf(core_sel[n_core_sel].core, sizeof(core_sel[0].core), "%s", bar + 1);
+		n_core_sel++;
+	}
+	fclose(f);
+}
+
+static const char *cores_get(const char *key)
+{
+	cores_load();
+	for (int i = 0; i < n_core_sel; i++) if (!strcmp(core_sel[i].key, key)) return core_sel[i].core;
+	return NULL;
+}
+
+/* core NULL or empty: back to the default */
+static void cores_set(const char *key, const char *core)
+{
+	cores_load();
+	int i = 0;
+	while (i < n_core_sel && strcmp(core_sel[i].key, key)) i++;
+	if (!core || !core[0]) {
+		if (i == n_core_sel) return;
+		core_sel[i] = core_sel[--n_core_sel];
+	} else {
+		if (i == CORE_SEL_MAX) return;
+		if (i == n_core_sel) n_core_sel++;
+		snprintf(core_sel[i].key, sizeof(core_sel[0].key), "%s", key);
+		snprintf(core_sel[i].core, sizeof(core_sel[0].core), "%s", core);
+	}
+	ensure_dirs();
+	FILE *f = fopen(CORES_FILE, "wb");
+	if (!f) return;
+	for (int k = 0; k < n_core_sel; k++) fprintf(f, "%s|%s\n", core_sel[k].key, core_sel[k].core);
+	fclose(f);
+}
+
+static void cores_key(const RetroRec *r, int whole_system, char *out, size_t n)
+{
+	if (whole_system) snprintf(out, n, "S:%s", retro_sys[r->sys].db);
+	else snprintf(out, n, "%s", r->id);
+}
+
+/* RetroFlow's system id used to pick the cores of a system (both arcade entries share one) */
+static const char *retro_core_system(const RetroSys *d)
+{
+	if (d && d->icon && !strcmp(d->icon, "arcade")) return "FBA";
+	return retro_rf_id(d);
+}
+
+static int core_serves(const char *systems, const char *id)
+{
+	size_t l = strlen(id);
+	for (const char *p = systems; p; p = strchr(p, ',')) {
+		if (*p == ',') p++;
+		if (!strncmp(p, id, l) && (p[l] == ',' || !p[l])) return 1;
+	}
+	return 0;
+}
+
+/* The installed cores for a game's system: fills idx with positions in retro_core_list. */
+static int retro_cores_for(const RetroRec *r, int *idx, int max)
+{
+	const char *id = retro_core_system(retro_sys[r->sys].def);
+	if (!id) return 0;
+	int have_e4 = psp_exists("ux0:app/EMU4VPLUS"), n = 0;
+	for (int i = 0; i < (int)(sizeof(retro_core_list) / sizeof(retro_core_list[0])) && n < max; i++) {
+		if (!core_serves(retro_core_list[i].systems, id)) continue;
+		if (strstr(retro_core_list[i].core, "_libretro")) {
+			char p[128];
+			snprintf(p, sizeof(p), "ux0:app/RETROVITA/%s.self", retro_core_list[i].core);
+			if (!psp_exists(p)) continue;
+		} else if (!have_e4) continue;
+		idx[n++] = i;
+	}
+	return n;
+}
+
+/* the URI for a game with a named core; 0 when that core's emulator is not installed */
+static int retro_core_uri(const RetroRec *r, const char *core, char *uri, size_t n)
+{
+	if (strstr(core, "_libretro")) {
+		if (!psp_exists("ux0:app/RETROVITA")) return 0;
+		snprintf(uri, n, "psgm:play?titleid=RETROVITA&param=app0:/%s.self&param2=%s", core, r->rom);
+		return 1;
+	}
+	if (!psp_exists("ux0:app/EMU4VPLUS")) return 0;
+	snprintf(uri, n, "psgm:play?titleid=EMU4VPLUS&core=");
+	retro_uri_enc(uri, n, core);
+	size_t o = strlen(uri);
+	snprintf(uri + o, n - o, "&rom=");
+	retro_uri_enc(uri, n, r->rom);
+	return 1;
+}
+
 /* the URI that starts a retro game; 0 when the item is not one */
 static int retro_launch_uri(const Item *it, char *uri, size_t n)
 {
@@ -462,18 +583,13 @@ static int retro_launch_uri(const Item *it, char *uri, size_t n)
 	const RetroRec *r = &retro_rec[it->rix - 1];
 	const RetroSys *d = retro_sys[r->sys].def;
 	int have_ra = psp_exists("ux0:app/RETROVITA"), have_e4 = psp_exists("ux0:app/EMU4VPLUS");
-	char rfc[64];
-	if (retro_rf_core(r, d, rfc, sizeof(rfc))) {                              /* the core the user set in RetroFlow Launcher */
-		int is_ra = strstr(rfc, "_libretro") != NULL;
-		if (is_ra && have_ra) { snprintf(uri, n, "psgm:play?titleid=RETROVITA&param=app0:/%s.self&param2=%s", rfc, r->rom); return 1; }
-		if (!is_ra && have_e4) {
-			snprintf(uri, n, "psgm:play?titleid=EMU4VPLUS&core=");
-			retro_uri_enc(uri, n, rfc);
-			size_t o = strlen(uri);
-			snprintf(uri + o, n - o, "&rom=");
-			retro_uri_enc(uri, n, r->rom);
-			return 1;
-		}                                                                       /* (that emulator is not installed: the usual choice below) */
+	/* the core, most specific choice first: this game here, this game in RetroFlow, this system here, this system in RetroFlow */
+	for (int step = 0; step < 4; step++) {
+		char key[72], rfc[64];
+		const char *core = NULL;
+		if (step == 0 || step == 2) { cores_key(r, step == 2, key, sizeof(key)); core = cores_get(key); }
+		else if (step == 1 ? retro_rf_game_core(r, rfc, sizeof(rfc)) : retro_rf_sys_core(d, rfc, sizeof(rfc))) core = rfc;
+		if (core && retro_core_uri(r, core, uri, n)) return 1;       /* (its emulator not installed: the next choice) */
 	}
 	int e4ok = have_e4 && d && d->emu4_core;
 	int use_e4 = retro_emu ? e4ok : (!have_ra && e4ok);                      /* the chosen launcher, else the one that is installed */

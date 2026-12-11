@@ -133,7 +133,7 @@ VitaXMB is an *unsafe* homebrew (it reads other apps' folders and launches other
 
 Two small community plugins make VitaXMB the first thing you see: **AutoBoot** starts an app as soon as the Vita has booted, and **NoLockScreen** removes the swipe-to-unlock screen. Neither is part of VitaXMB and both are optional.
 
-**Using the NoLiveArea plugin?** VitaXMB's own [NoLiveArea plugin](#nolivearea-plugin-beta) also starts VitaXMB about 8 seconds after the Vita turns on, so AutoBoot becomes optional; keeping it as a fallback does no harm (the plugin skips its launch once an app is already running). NoLockScreen is still needed, because the plugin does not touch the lock screen.
+**Using the NoLiveArea plugin?** VitaXMB's own [NoLiveArea plugin](#nolivearea-plugin-beta) also starts VitaXMB about 8 seconds after the Vita turns on, so AutoBoot becomes optional; keeping it as a fallback does no harm (the plugin skips its launch once an app is already running). It can also skip the lock screen (*Skip Lock Screen*), so NoLockScreen is not needed either: while NoLiveArea is installed VitaXMB switches AutoBoot and NoLockScreen off in your taiHEN config, and removing NoLiveArea brings them back.
 
 **1. Install the plugins.** The easiest way is [**AutoPlugin 2**](https://github.com/ONElua/AutoPlugin2), a plugin manager: install AutoBoot and NoLockScreen through it and it registers them for you, so you do not have to edit `tai/config.txt`. Both are also on [VitaDB](https://www.rinnegatamante.eu/vitadb/#/).
 
@@ -335,6 +335,7 @@ Everything is stored in `ux0:data/VitaXMB/folders.txt` (plain text: an `F` line 
 - **They wait until you place them.** A ROM is in no list until you sort it, so a library of thousands does not bury Game. *Sort Apps into Columns* lists each system with its number of games. **Retro games go to** has three layouts: **Folders in Emulators** (a folder per system inside the Emulators column), **A column per system** (a column of your own for each, as many as are free, then folders) and **One Retro column** (one column called *Retro* with a folder per system). Placed games behave like any app: Move to..., Organize Apps, folders.
 - **Icons:** the sort list gives every column and folder it makes the system's own icon (a PSP-style picture of the console or its controller); a column or folder you already have keeps the picture you chose. Any column or folder can change its icon later (*Arrange Columns* > **Select**, and *Change Icon* in a folder's Options).
 - **Pictures:** RetroArch's thumbnails (`ux0:data/retroarch/thumbnails/<system>/Named_Boxarts`, then RetroFlow's `COVERS`, then screenshots and title screens), looked up by the game's name.
+- **Choosing a core:** **Triangle** on a retro game has *Core for This Game* and *Core for This System*. A game choice comes first, then RetroFlow's choice for that game, then your system choice, then RetroFlow's system choice.
 - **Starting one:** *Settings > VitaXMB Settings > Retro Games Launcher* chooses RetroArch (the default) or Emu4Vita+. A game of a RetroArch playlist uses the playlist's core, otherwise the recommended core of the system (the same ones RetroFlow Launcher recommends). If the chosen launcher is not installed the other one is used when it can.
 - **Limits:** up to 6144 apps and games in all. The ROM lists are read at every start; *Refresh List* reads them again.
 
@@ -476,6 +477,8 @@ Tested on one console: an SD2Vita as `ux0:` plus a real memory card mounted as `
 | System Language | Automatic / the 12 PSP languages | *System Settings* page; see [Languages](#languages) |
 | No LiveArea Plugin (beta) | On / Off | installs / removes the bundled NoLiveArea plugin, see [NoLiveArea plugin](#nolivearea-plugin-beta); needs a restart |
 | Confirmation Dialogs | On / Off | asks before leaving the XMB |
+| Confirm Button | Cross / Circle | the button that confirms; the other one goes back |
+| Skip Lock Screen | On / Off | with the NoLiveArea plugin installed: no lock screen at boot or after standby (also skips a passcode); needs a restart |
 | Game Launch Method | A-D | the system call and flag used to start a title |
 | Photo / Music / Video / Network Category | Shown / Hidden | hides that category from the bar; Settings and Game always stay |
 | Arrange Columns | (opens) | reorder, rename, hide, change the picture of, add and delete columns |
@@ -494,6 +497,7 @@ VitaXMB carries an optional taiHEN plugin, **NoLiveArea** (source in `plugin/nol
 Since 1.7 the plugin also watches the shell's own list of running apps, using only public calls. VitaXMB leaves a small marker file (`ux0:data/VitaXMB/launch.req`) when it starts a game; if that game ends without the shell reporting it, VitaXMB is still brought back, and if a launch of VitaXMB only opens its LiveArea page the plugin launches it once more. The release plugin is also smaller: its debug hooks and event logging are only built with `-DNLA_DEBUG=ON`.
 
 - The first time VitaXMB runs it asks whether to install the plugin. Install or remove it any time in *Settings > VitaXMB Settings > No LiveArea Plugin (beta)*.
+- **One plugin instead of three.** While it is installed, the config lines of AutoBoot and NoLockScreen are commented out with `#VitaXMB# ` in front; removing NoLiveArea takes the mark off again. *VitaXMB Settings > Skip Lock Screen* does NoLockScreen's job (it is switched on for you if you used NoLockScreen, and it skips a passcode too). The patch comes from [NoLockScreen](https://github.com/devnoname120/NoLockScreen) by devnoname120, after TheFloW's [VitaTweaks](https://github.com/TheOfficialFloW/VitaTweaks) (both GPL-3.0).
 - Installing copies `NoLiveArea.suprx` to `ur0:tai/`, adds one line under `*main` in `ur0:tai/config.txt` (the first copy of your config is kept as `config.txt.bak_nolivearea`) and creates its switch files in `ux0:data/NoLiveArea`. Restart the Vita afterwards; taiHEN reads the list at start.
 - Kill switch: an empty file named `disable` in `ux0:data/NoLiveArea` stops it. Removing it from the Settings row deletes the config line again. An empty file `return.off` in `ux0:data/VitaXMB` turns off only the 1.7 safety net and retry.
 - Fail-safe (1.7.1): if `ux0:app/VXMB00001` is missing (VitaXMB uninstalled, or an update that did not finish) the plugin launches nothing and hides nothing, so a closed app is not answered with "can't find the app". It resumes by itself when VitaXMB is installed again.
@@ -502,7 +506,7 @@ Since 1.7 the plugin also watches the shell's own list of running apps, using on
 
 **Settings > Theme Settings > Custom Theme (beta)**: Off or one of the PSP themes found, see [Custom themes (beta)](#custom-themes-beta).
 
-**Settings > Theme Settings > Color**: automatic (follows the month, like the PSP) or any of the twelve months. October is measured from a real PSP capture; the other months are approximations.
+**Settings > Theme Settings > Color**: automatic (follows the month, like the PSP), any of the twelve months, or **Custom**, your own colour from red, green and blue bars or a hex code. October is measured from a real PSP capture; the other months are approximations.
 
 **Settings > System Settings**: *System Information*, plus shortcuts to the Vita's own Settings pages.
 
@@ -546,6 +550,21 @@ Everything in the tree is needed to build (apart from the FFmpeg libraries you b
 ## Changelog
 
 Every release has its own notes and VPK on the [Releases page](https://github.com/dekiller82/VitaXMB/releases). Each version includes everything from the ones before it.
+
+### [1.11.0](https://github.com/dekiller82/VitaXMB/releases/tag/v1.11.0) (2026-12-11)
+
+**New**
+
+- **One plugin instead of three.** NoLiveArea can now skip the lock screen (*Skip Lock Screen*), and it already starts VitaXMB at boot. While it is installed, VitaXMB switches AutoBoot and NoLockScreen off in your taiHEN config; removing NoLiveArea in VitaXMB switches them back on.
+- **Your own wave colour.** *Theme Settings > Color > Custom*: red, green and blue bars you can drag, or a typed hex code, with a live preview.
+- **Choose the confirm button.** *VitaXMB Settings > Confirm Button*: Cross or Circle.
+- **Choose the core of a retro game.** **Triangle** on a retro game: *Core for This Game* or *Core for This System*, with the RetroArch and Emu4Vita+ cores you have.
+
+**Fixed**
+
+- **CSO games that were missing from the list now show.** Files from some compressors were silently left out; CSO version 2 is read too, and a file that cannot be read is listed under its file name.
+- **Added columns match a PSP theme.** While a theme is on, Emulators, Utilities and your own columns use the theme's Game icon.
+- Colour, theme and button lists: a tap picks the row you touched, a second tap confirms it.
 
 ### [1.10.2](https://github.com/dekiller82/VitaXMB/releases/tag/v1.10.2) (2026-11-08)
 

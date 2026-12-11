@@ -320,3 +320,20 @@ Uninstall "%.40s"?	„%.40s“ deinstallieren?
 The app is removed. Its saved data stays.	Die App wird entfernt. Ihre Spielstände bleiben erhalten.
 Uninstalled.	Deinstalliert.
 The app could not be uninstalled.	Die App konnte nicht deinstalliert werden.
+Confirm Button	Bestätigungstaste
+Custom	Eigene
+Custom color	Eigene Farbe
+Enter hex code	Hex-Code eingeben
+Core	Core
+All games of this system	Alle Spiele dieses Systems
+Core for This Game	Core für dieses Spiel
+Core for This System	Core für dieses System
+Keeps the LiveArea out of sight:\n- Turning the Vita on: VitaXMB opens by itself, no LiveArea.\n- Starting a game: the screen stays black while it loads.\n- Closing a game: VitaXMB opens again.\n- AutoBoot / NoLockScreen are off while it is installed.\nPressing the PS button in a game still shows the LiveArea.	Hält die LiveArea aus dem Blickfeld:\n- Beim Einschalten der Vita: VitaXMB öffnet sich von selbst, ohne LiveArea.\n- Beim Start eines Spiels: Der Bildschirm bleibt beim Laden schwarz.\n- Beim Beenden eines Spiels: VitaXMB öffnet sich wieder.\n- AutoBoot / NoLockScreen sind solange ausgeschaltet.\nDie PS-Taste im Spiel zeigt weiterhin die LiveArea.
+VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: it can skip the lock screen, and it takes over\nfrom AutoBoot and NoLockScreen if you use them.\nRemoving NoLiveArea turns them back on.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	VitaXMB wurde aktualisiert und hat das NoLiveArea-Plugin ersetzt.\nNeu: Es kann den Sperrbildschirm überspringen und ersetzt\nAutoBoot und NoLockScreen, falls du sie nutzt.\nWird NoLiveArea entfernt, sind sie wieder an.\nDie alte Version bleibt bis zum Neustart geladen.\nJetzt neu starten, um die neue Version zu laden.
+AutoBoot / NoLockScreen switched off.	AutoBoot / NoLockScreen ausgeschaltet.
+Skip Lock Screen	Sperrbildschirm überspringen
+Skip the lock screen?	Sperrbildschirm überspringen?
+This skips your passcode too:\nanyone who picks up the Vita can use it.	Auch der Code wird übersprungen:\nWer die Vita nimmt, kann sie benutzen.
+Needs the No LiveArea plugin.	Benötigt das No-LiveArea-Plugin.
+Cross	Kreuz
+Circle	Kreis

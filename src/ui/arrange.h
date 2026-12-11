@@ -126,7 +126,8 @@ static void draw_arrange(float t)
 	if (a <= 3) return;
 	vita2d_draw_rectangle(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, (int)(225 * t)));
 	ptext_vc(60, 46, WHITE(a), 28, T("Arrange Columns"));
-	const char *hint = ac_grab ? T("Up / Down: move   Cross: drop") : T("Cross: pick up and move   Select: icon list");
+	char hbuf[200];
+	const char *hint = btn_text(ac_grab ? T("Up / Down: move   Cross: drop") : T("Cross: pick up and move   Select: icon list"), hbuf, sizeof(hbuf));
 	ptext_vc(900 - ptext_width(20, hint), 46, WHITE(a * 6 / 10), 20, hint);
 	vita2d_draw_rectangle(50, 76, 860, 2, WHITE(a * 30 / 100));
 
@@ -152,7 +153,7 @@ static void draw_arrange(float t)
 			continue;
 		}
 		int off = cat_hidden[c];
-		if (cat_tex[c]) draw_icon_wh(cat_tex[c], 90 + dx, y, 36, 36, off ? ta * 45 / 100 : ta);
+		if (col_picture(c)) draw_icon_wh(col_picture(c), 90 + dx, y, 36, 36, off ? ta * 45 / 100 : ta);
 		ptext_vc_fit(124 + dx, y, WHITE(off ? ta * 55 / 100 : ta), 26, col_name(c), 560);
 		const char *tag = cat_pref[c] ? T("Hidden") : (cat_is_auto(c) ? T("Automatic") : NULL);
 		if (tag) ptext_vc(890 - ptext_width(18, tag), y, WHITE(ra * 5 / 10), 18, tag);

@@ -14,7 +14,7 @@
  *   press and hold    Options of the row under the finger
  * Panels, dialogs and pages get their own taps (a row of the Options panel, Yes / No, a tap to close). */
 
-enum { TM_NONE, TM_XMB, TM_OPT, TM_DLG, TM_PAGE, TM_PAGE_UPDATE, TM_PLAYER, TM_PICKER, TM_CHOOSER, TM_VIDEO, TM_MOVER, TM_TROPHY, TM_ARRANGE, TM_SORT, TM_ICONS };
+enum { TM_NONE, TM_XMB, TM_OPT, TM_DLG, TM_PAGE, TM_PAGE_UPDATE, TM_PLAYER, TM_PICKER, TM_CHOOSER, TM_VIDEO, TM_MOVER, TM_TROPHY, TM_ARRANGE, TM_SORT, TM_ICONS, TM_COLOR };
 
 typedef struct {
 	int mode;                       /* what is on top of the screen: one of TM_* */
@@ -123,6 +123,12 @@ static void touch_tap(const TouchCtx *c, float tx, float ty)
 		if (want != c->dlg_sel) tq_push(SCE_CTRL_UP);               /* the dialog's two rows swap with either direction */
 		tq_push(SCE_CTRL_CROSS);
 		break; }
+	case TM_COLOR:                                                            /* the bars are dragged (touch_poll); here: heading, hex code, the buttons */
+		if (ty < 80.0f) { tq_push(SCE_CTRL_CIRCLE); break; }
+		if (tx < CE_PX) break;
+		if (ty > 486.0f) tq_push(tx < CE_PX + 180.0f ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE);
+		else if (ty > 446.0f || (ty > 296.0f && ty < 362.0f)) tq_push(SCE_CTRL_SQUARE);
+		break;
 	case TM_PAGE: tq_push(SCE_CTRL_CIRCLE); break;
 	case TM_PAGE_UPDATE:                                                     /* Network Update: the bottom-left half is the Cross action */
 		tq_push(ty > 470.0f && tx < 480.0f ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE);
@@ -137,7 +143,14 @@ static void touch_tap(const TouchCtx *c, float tx, float ty)
 			if (i >= 0 && i < n_all) { tq_steps(i - c->pk_sel); tq_push(SCE_CTRL_CROSS); }
 		}
 		break;
-	case TM_CHOOSER: tq_push(tx < 430.0f ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS); break;
+	case TM_CHOOSER: {                                                        /* a tap picks the row tapped, a tap on the picked one confirms */
+		if (tx < 660.0f) { tq_push(SCE_CTRL_CIRCLE); break; }
+		if (ty > 480.0f) { tq_push(tx < 800.0f ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE); break; }
+		if (ty < 80.0f) { tq_push(SCE_CTRL_CIRCLE); break; }
+		int r = (int)floorf((ty - 80.0f) / 40.0f) + (int)(ch_top + 0.5f);          /* rows are 40 apart, the first at y 100 */
+		if (r < 0 || r >= ch_n) break;
+		if (r == ch_sel) tq_push(SCE_CTRL_CROSS); else tq_steps(r - ch_sel);
+		break; }
 	case TM_MOVER:
 		if (ty < 80.0f) { tq_push(SCE_CTRL_CIRCLE); break; }                         /* the heading cancels */
 		if (ty > 480.0f) { tq_push(tx < 400.0f ? SCE_CTRL_CROSS : (tx < 640.0f ? SCE_CTRL_TRIANGLE : SCE_CTRL_CIRCLE)); break; }       /* the buttons below */
@@ -209,9 +222,25 @@ static unsigned touch_poll(const TouchCtx *c)
 
 	if (c->mode == TM_NONE) { tq_clear(); down = 0; }
 
+	/* the colour bars: a finger put down on one drags it, wherever it goes after */
+	static int bar = -1;
+	if (c->mode != TM_COLOR || !touching) bar = -1;
+	if (c->mode == TM_COLOR && touching) {
+		if (!down && x >= CE_PX) {
+			int r = (int)floorf((y - (CE_ROW_Y - CE_ROW_H / 2.0f)) / CE_ROW_H);
+			if (r >= 0 && r <= 2) bar = r;
+		}
+		if (bar >= 0) {
+			ce_sel = bar;
+			int v = (int)(clampf((x - CE_BX) / CE_BW, 0.0f, 1.0f) * 255.0f + 0.5f);
+			ce_add(bar, v - (int)((custom_rgb >> (16 - 8 * bar)) & 255));
+		}
+	}
+
 	if (touching) {
 		sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);              /* a touch counts as activity: no auto-sleep while browsing */
-		if (!down) {
+		if (bar >= 0) { down = 1; fired = 1; locked = 3; lx = x; ly = y; }      /* a drag on a bar is not a tap or a scroll */
+		else if (!down) {
 			down = 1; locked = 0; fired = 0;
 			sx = lx = x; sy = ly = y; ax = ay = 0.0f; t_down = now;
 		} else {

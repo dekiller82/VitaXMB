@@ -4,18 +4,56 @@
 /* Background                                                          */
 /* ------------------------------------------------------------------ */
 
-/* The firmware's picture for a month as a texture (made on first use). */
+/* The user's colour as a sky: a month picture's light and shade laid over it. */
+static const unsigned char *custom_sky(void)
+{
+	static unsigned char px[SKY_TEX_W * SKY_TEX_H * 3];
+	static unsigned int made = 0xFFFFFFFFu;
+	if (made == custom_rgb) return px;
+	made = custom_rgb;
+	const unsigned char *base = sky_months[6];
+	float lum[SKY_TEX_W * SKY_TEX_H], mean = 0.0f;
+	for (int i = 0; i < SKY_TEX_W * SKY_TEX_H; i++) {
+		lum[i] = 0.30f * base[i * 3] + 0.59f * base[i * 3 + 1] + 0.11f * base[i * 3 + 2];
+		mean += lum[i];
+	}
+	mean /= SKY_TEX_W * SKY_TEX_H;
+	for (int i = 0; i < SKY_TEX_W * SKY_TEX_H; i++) {
+		float f = mean > 1.0f ? lum[i] / mean : 1.0f;
+		for (int k = 0; k < 3; k++) {
+			float c = (float)((custom_rgb >> (16 - 8 * k)) & 255);
+			float v = f <= 1.0f ? c * f : c + (255.0f - c) * (f - 1.0f) * 0.6f;       /* the lighter parts go toward white */
+			px[i * 3 + k] = (unsigned char)(v > 255.0f ? 255.0f : v);
+		}
+	}
+	return px;
+}
+
+static const unsigned char *sky_pixels(int month)
+{
+	if (month == MONTH_CUSTOM) return custom_sky();
+	return sky_months[month < 0 || month > 11 ? 0 : month];
+}
+
+/* The firmware's picture for a month as a texture (made on first use; the custom one is repainted when the colour changes). */
 static vita2d_texture *month_sky_tex(int mi)
 {
-	static vita2d_texture *tex[12];
-	if (mi < 0 || mi > 11) mi = 0;
-	if (!tex[mi]) {
+	static vita2d_texture *tex[13];
+	static unsigned int custom_made;
+	if (mi < 0 || mi > MONTH_CUSTOM) mi = 0;
+	if (!tex[mi] || (mi == MONTH_CUSTOM && custom_made != custom_rgb)) {
+		const unsigned char *src = sky_pixels(mi);
 		unsigned char rgba[SKY_TEX_W * SKY_TEX_H * 4];
 		for (int i = 0; i < SKY_TEX_W * SKY_TEX_H; i++) {
-			rgba[i * 4] = sky_months[mi][i * 3]; rgba[i * 4 + 1] = sky_months[mi][i * 3 + 1];
-			rgba[i * 4 + 2] = sky_months[mi][i * 3 + 2]; rgba[i * 4 + 3] = 255;
+			rgba[i * 4] = src[i * 3]; rgba[i * 4 + 1] = src[i * 3 + 1];
+			rgba[i * 4 + 2] = src[i * 3 + 2]; rgba[i * 4 + 3] = 255;
 		}
-		tex[mi] = texture_from_rgba(rgba, SKY_TEX_W, SKY_TEX_H);
+		if (tex[mi]) {                                        /* repaint in place */
+			unsigned char *d = vita2d_texture_get_datap(tex[mi]);
+			unsigned int stride = vita2d_texture_get_stride(tex[mi]);
+			for (int y = 0; y < SKY_TEX_H; y++) memcpy(d + y * stride, rgba + y * SKY_TEX_W * 4, SKY_TEX_W * 4);
+		} else tex[mi] = texture_from_rgba(rgba, SKY_TEX_W, SKY_TEX_H);
+		if (mi == MONTH_CUSTOM) custom_made = custom_rgb;
 	}
 	return tex[mi];
 }
@@ -33,10 +71,9 @@ static Palette get_palette(int month)
 		memcpy(p.wave_top, pt_wave_top, 3); memcpy(p.wave_bot, pt_wave_bot, 3);
 		return p;
 	}
-	if (month < 0 || month > 11) month = 0;
 	/* the firmware's own picture for the month, as a theme's 01-12.bmp would be: top and bottom rows give the sky,
 	 * the wave takes a paler version of the bottom, under the thin white veil the sky is drawn with */
-	const unsigned char *px = sky_months[month];
+	const unsigned char *px = sky_pixels(month);
 	for (int i = 0; i < 3; i++) {
 		long t = 0, b = 0;
 		for (int y = 0; y < 3; y++)
@@ -99,7 +136,11 @@ static int sw_solid = -1;                      /* the default is the model wave 
 
 static void draw_background(float t, int month)
 {
-	if (pt_active >= 0) pt_set_month(month);                  /* a theme has a sky picture for every month */
+	if (pt_active >= 0) {                                     /* a theme has a sky picture for every month (and none for a custom colour) */
+		SceDateTime d;
+		sceRtcGetCurrentClockLocalTime(&d);
+		pt_set_month(month == MONTH_CUSTOM ? (d.month >= 1 && d.month <= 12 ? d.month - 1 : 0) : month);
+	}
 	Palette pal = get_palette(month);
 	unsigned int ct = RGBA8(pal.sky_top[0], pal.sky_top[1], pal.sky_top[2], 255);
 	unsigned int cb = RGBA8(pal.sky_bot[0], pal.sky_bot[1], pal.sky_bot[2], 255);
@@ -112,7 +153,7 @@ static void draw_background(float t, int month)
 		vita2d_draw_texture_tint_scale(pt_sky, 0, 0, SCREEN_W / (float)vita2d_texture_get_width(pt_sky),
 		                               SCREEN_H / (float)vita2d_texture_get_height(pt_sky), RGBA8(255, 255, 255, (int)(255 * bg_alpha)));
 	if (!pt_sky) {                                 /* the firmware's picture for the month, stretched over the screen */
-		int mi = month < 0 || month > 11 ? 0 : month;
+		int mi = month < 0 || month > MONTH_CUSTOM ? 0 : month;
 		vita2d_texture *mtex = month_sky_tex(mi);
 		if (mtex) {
 			vita2d_draw_texture_tint_scale(mtex, 0, 0, SCREEN_W / (float)SKY_TEX_W, SCREEN_H / (float)SKY_TEX_H, RGBA8(255, 255, 255, (int)(255 * bg_alpha)));

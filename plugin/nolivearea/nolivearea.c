@@ -22,6 +22,8 @@
 #define DBG(x)
 #endif
 
+#include "lockscreen_pattern.h"
+
 #define LOGDIR "ux0:data/NoLiveArea"
 #define LOGFILE LOGDIR "/log.txt"
 
@@ -691,11 +693,48 @@ static void poll_tick(void) {
 /* An app (not VitaXMB) was destroyed: the shell would now show LiveArea. Start VitaXMB instead.
  * The disable file stops it; at most one launch per 3 s. */
 
+/* ---- skip the lock screen (optional, flag file LOCK_FLAG; VitaXMB's "Skip Lock Screen") ----
+ * The same patch as NoLockScreen: two calls in SceShell are made to answer "true", at boot and after standby. The sites are
+ * found by their byte pattern and nothing is patched unless both are found exactly once. LOCK_PENDING exists for the first
+ * 40 s: if it is still there at the next start the shell did not survive, and the feature switches itself off. */
+#define LOCK_FLAG LOGDIR "/nolockscreen"
+#define LOCK_PENDING LOGDIR "/nolockscreen.pending"
+static SceUID lock_h[NOLOCKSCREEN_PATCH_COUNT] = { -1, -1 };
+static volatile int lock_pending;
+static void lock_release(void) {
+  for (int i = 0; i < NOLOCKSCREEN_PATCH_COUNT; i++)
+    if (lock_h[i] >= 0) { taiInjectRelease(lock_h[i]); lock_h[i] = -1; }
+}
+static void lock_install(void) {
+  if (file_exists(LOCK_PENDING)) {
+    sceIoRemove(LOCK_PENDING); sceIoRemove(LOCK_FLAG);
+    put("nolockscreen.pending found: the last start with it did not survive, switched off\n");
+    return;
+  }
+  if (!file_exists(LOCK_FLAG) || file_exists(DISABLE_FILE)) return;
+  if (!text_base && !shell_bases()) { put("lock screen: SceShell not found\n"); return; }
+  SceKernelModuleInfo mi; mi.size = sizeof(mi);
+  uint32_t off[NOLOCKSCREEN_PATCH_COUNT];
+  if (sceKernelGetModuleInfo(shell_modid, &mi) < 0 ||
+      nolockscreen_find_patch_offsets(mi.segments[0].vaddr, mi.segments[0].filesz, off) < 0) {
+    put("lock screen: pattern not found, not patched\n");
+    return;
+  }
+  { SceUID pf = sceIoOpen(LOCK_PENDING, SCE_O_WRONLY | SCE_O_CREAT, 0777); if (pf >= 0) sceIoClose(pf); lock_pending = 1; }
+  static const unsigned char force_true[4] = { 0x01, 0x20, 0x00, 0xBF };      /* movs r0, #1; nop */
+  for (int i = 0; i < NOLOCKSCREEN_PATCH_COUNT; i++) {
+    lock_h[i] = taiInjectData(shell_modid, 0, off[i], force_true, sizeof(force_true));
+    if (lock_h[i] < 0) { lock_release(); put("lock screen: patch refused (another plugin?)\n"); return; }
+  }
+  put("lock screen: skipped\n");
+}
+
 static int watchdog(SceSize args, void *argp) {
   (void)args; (void)argp;
   for (;;) {
     sceKernelDelayThread(100 * 1000);
     { static int pt; if (++pt >= 3) { pt = 0; poll_tick(); } }   /* about every 300 ms */
+    if (lock_pending && now_ms() >= 40000) { lock_pending = 0; sceIoRemove(LOCK_PENDING); }
     DBG(if (ready && !cgd_done && now_ms() - readyAt > 1500) { cgd_done = 1; cgd_install(); })
     DBG(cgd_flush(); hl_flush();)
     if (launch_req && fr_h < 0) do_launch();
@@ -846,6 +885,7 @@ int module_start(SceSize args, const void *argp) {
   hl_install();
 #endif
   fr_install();
+  lock_install();
   hv_mode = (fr_h >= 0 && file_exists(HIDE_MODE_FLAG));
   put(hv_mode ? "mode: hide the shell picture\n" : "mode: black screen cover (display off)\n");
   /* cgd_install() is deferred to the watchdog thread (after the shell is ready): the shell loads
@@ -858,5 +898,6 @@ int module_start(SceSize args, const void *argp) {
 int module_stop(SceSize args, const void *argp) {
   (void)args; (void)argp;
   if (ev_hook >= 0) taiHookRelease(ev_hook, ev_ref);
+  lock_release();
   return SCE_KERNEL_STOP_SUCCESS;
 }

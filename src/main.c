@@ -64,6 +64,7 @@
 #include "ui/dialog.h"
 #include "ui/options.h"
 #include "ui/chooser.h"
+#include "ui/colorpick.h"
 #include "ui/picker.h"
 #include "ui/sortui.h"
 #include "ui/trophypage.h"
@@ -115,7 +116,7 @@ int main(void)
 	lang_apply();
 	pt_init();
 	nla_on = nla_enabled();
-	if (nla_on && nla_bundled()) nla_refresh();          /* a VitaXMB update brings a new plugin file: copy it over, a restart follows */
+	if (nla_on && nla_bundled()) { nla_refresh(); nla_keep_alone(); }   /* a VitaXMB update brings a new plugin file: copy it over, a restart follows */
 	psp_autorun_restore();                                 /* Adrenaline's Autorun, switched on to start a PSP game, goes back */
 	build_menus();
 	for (int mi = 0; mi < M_COUNT; mi++)
@@ -203,7 +204,7 @@ int main(void)
 #else
 			FILE *bsf = NULL;
 #endif
-			boot_play(boot_month, boot_backdrop, bp.wave_top, bsf ? save_screenshot : NULL);
+			boot_play(boot_month == MONTH_CUSTOM ? calendar_month() : boot_month, boot_backdrop, bp.wave_top, bsf ? save_screenshot : NULL);
 			t = boot_hand_abs ? (float)(sceKernelGetProcessTimeWide() - boot_hand_abs) / 1.0e6f : 0.0f;       /* the wave carries on in real time from where the boot began it */
 		}
 	}
@@ -246,6 +247,11 @@ int main(void)
 		if (prev.lx > 195) pb |= SCE_CTRL_RIGHT;
 		if (prev.ly < 60)  pb |= SCE_CTRL_UP;
 		if (prev.ly > 195) pb |= SCE_CTRL_DOWN;
+		if (confirm_circle) {      /* the buttons as the player holds them -> what they do: Cross is "confirm" everywhere below (touch sends actions) */
+			unsigned int both = SCE_CTRL_CROSS | SCE_CTRL_CIRCLE;
+			if ((btn & both) == SCE_CTRL_CROSS || (btn & both) == SCE_CTRL_CIRCLE) btn ^= both;
+			if ((pb & both) == SCE_CTRL_CROSS || (pb & both) == SCE_CTRL_CIRCLE) pb ^= both;
+		}
 		unsigned int pressed = btn & ~pb;
 
 		/* auto-repeat on directions */
@@ -264,6 +270,7 @@ int main(void)
 			memset(&tc, 0, sizeof(tc));
 			if (launching || startup_t < 0.45f || ime_active) tc.mode = TM_NONE;
 			else if (dlg_open) { tc.mode = TM_DLG; tc.dlg_sel = dlg_sel; }
+			else if (ce_open) tc.mode = TM_COLOR;
 			else if (ch_open) tc.mode = TM_CHOOSER;
 			else if (ip_open) { tc.mode = TM_ICONS; tc.ip_sel = ip_sel; tc.ip_top = ip_top; }
 			else if (ac_open) { tc.mode = TM_ARRANGE; tc.ac_sel = ac_sel; tc.ac_top = ac_top; }
@@ -283,7 +290,7 @@ int main(void)
 				tc.opt_n = opt_n; tc.opt_sel = opt_sel;
 				tc.opt_px = clampf(640.0f + pt_opt[octx].dx, 480.0f, 760.0f);
 				tc.opt_row = 40.0f * os;
-				tc.opt_y0 = 353.0f + pt_opt[octx].dy - (opt_n - 1) * tc.opt_row / 2.0f;
+				tc.opt_y0 = fminf(353.0f + pt_opt[octx].dy - (opt_n - 1) * tc.opt_row / 2.0f, 524.0f - (opt_n - 1) * tc.opt_row);
 			} else {
 				tc.mode = TM_XMB;
 				tc.lay = menu_layout(cur); tc.menu = cur;
@@ -331,6 +338,8 @@ int main(void)
 				} else if (r > 0 && ime_purpose == IME_COLRENAME && ime_target >= 0 && ime_target < CAT_COUNT) {
 					folder_clean_name(col_title[ime_target], sizeof(col_title[0]), nm);
 					columns_save();
+				} else if (r > 0 && ime_purpose == IME_HEX) {
+					ce_parse(nm);                                            /* anything that is not a colour is ignored */
 				} else if (r > 0 && ime_purpose == IME_RENAMEAPP && ren_id[0]) {
 					char clean[64];
 					folder_clean_name(clean, sizeof(clean), nm);
@@ -359,8 +368,23 @@ int main(void)
 				sound_play(SND_CANCEL);
 				dlg_open = 0;
 			}
+		} else if (ce_open) {
+			/* ---- Custom color ---- */
+			if ((pressed & SCE_CTRL_UP)   && ce_sel > 0) { ce_sel--; sound_play(SND_CURSOR); }
+			if ((pressed & SCE_CTRL_DOWN) && ce_sel < 2) { ce_sel++; sound_play(SND_CURSOR); }
+			if (pressed & SCE_CTRL_LEFT)  ce_add(ce_sel, -3);
+			if (pressed & SCE_CTRL_RIGHT) ce_add(ce_sel, 3);
+			if (pressed & SCE_CTRL_LTRIGGER) ce_add(ce_sel, -17);
+			if (pressed & SCE_CTRL_RTRIGGER) ce_add(ce_sel, 17);
+			if (pressed & SCE_CTRL_SQUARE) {
+				char hex[10];
+				snprintf(hex, sizeof(hex), "#%06X", custom_rgb);
+				ime_begin(T("Enter hex code"), hex, IME_HEX, -1);
+			}
+			if (pressed & SCE_CTRL_CROSS) { sound_play(SND_CONFIRM); ce_close(1); }
+			else if (pressed & SCE_CTRL_CIRCLE) { sound_play(SND_CANCEL); ce_close(0); }
 		} else if (ch_open) {
-			/* ---- Color / Custom Theme chooser ---- */
+			/* ---- Color / Custom Theme / core chooser ---- */
 			if ((pressed & SCE_CTRL_UP)   && ch_sel > 0)        { ch_sel--; sound_play(SND_CURSOR); }
 			if ((pressed & SCE_CTRL_DOWN) && ch_sel < ch_n - 1) { ch_sel++; sound_play(SND_CURSOR); }
 			if (pressed & SCE_CTRL_LTRIGGER) { ch_sel = ch_sel - 5 < 0 ? 0 : ch_sel - 5; sound_play(SND_CURSOR); }
@@ -368,7 +392,8 @@ int main(void)
 			if (ch_kind == 1) theme = ch_sel;                    /* the colour shows live behind the list */
 			if (pressed & SCE_CTRL_CROSS) {
 				sound_play(SND_CURSOR);
-				ch_apply();
+				if (ch_kind == 1 && ch_sel == THEME_CUSTOM) ce_start(ch_theme_before);
+				else ch_apply();
 				ch_open = 0;
 			} else if (pressed & SCE_CTRL_CIRCLE) {
 				if (ch_kind == 1) theme = ch_theme_before;
@@ -535,6 +560,8 @@ int main(void)
 				case OPT_COLUMNS:   act = ACT_COLUMNS; break;
 				case OPT_ICON:      act = ACT_ICON; break;
 				case OPT_UNINSTALL: act = ACT_UNINSTALL_ASK; break;
+				case OPT_CORE:      act = ACT_CORE; break;
+				case OPT_SYSCORE:   act = ACT_SYSCORE; break;
 				default:            act = ACT_REFRESH; break;
 				}
 				act_item = opt_item;
@@ -628,6 +655,10 @@ int main(void)
 						act = ACT_ARTDEC_ASK;      /* kernel modules: ask first */
 					} else if (it->value_id == SET_NOLA && !nla_on) {
 						if (nla_bundled()) act = ACT_NLA_ASK;      /* it edits the system's plugin list: ask first */
+					} else if (it->value_id == SET_LOCKSKIP && nla_on && !nla_lockskip()) {
+						act = ACT_LOCK_ASK;         /* it also skips the passcode: ask first */
+					} else if (it->value_id == SET_CONFIRMBTN) {
+						ch_start(3);        /* picked from a list: flipping it at a press was confusing */
 					} else if (it->value_id == SET_THEME || it->value_id == SET_CUSTOM) {
 						ch_start(it->value_id == SET_THEME ? 1 : 0);        /* a list with a picture, like the PSP's */
 					} else {
@@ -745,6 +776,11 @@ int main(void)
 			snprintf(dlg_l2, sizeof(dlg_l2), "%s", T(NLA_ASK_TEXT));
 			dlg_action = ACT_NLA_DO; dlg_item = NULL; dlg_sel = 1; dlg_open = 1;
 			act = ACT_NONE;
+		} else if (act == ACT_LOCK_ASK) {
+			snprintf(dlg_l1, sizeof(dlg_l1), "%s", T("Skip the lock screen?"));
+			snprintf(dlg_l2, sizeof(dlg_l2), "%s", T("This skips your passcode too:\nanyone who picks up the Vita can use it."));
+			dlg_action = ACT_LOCK_DO; dlg_item = NULL; dlg_sel = 1; dlg_open = 1;
+			act = ACT_NONE;
 		} else if (act == ACT_ARTDEC_ASK) {
 			snprintf(dlg_l1, sizeof(dlg_l1), "%s", T("Decrypt game artwork?"));
 			snprintf(dlg_l2, sizeof(dlg_l2), "%s", T("Loads VitaShell's kernel modules. Experimental."));
@@ -765,6 +801,9 @@ int main(void)
 			audio_run = 0;
 			vs_shutdown();
 			sceKernelExitProcess(0);
+			break;
+		case ACT_LOCK_DO:
+			setting_change(SET_LOCKSKIP, 1);
 			break;
 		case ACT_ARTDEC_DO:
 			setting_change(SET_ART, 1);
@@ -851,6 +890,10 @@ int main(void)
 					note_show("%s", T("The app could not be uninstalled."));
 				}
 			}
+			break;
+		case ACT_CORE:
+		case ACT_SYSCORE:
+			ch_start_core(act_item, act == ACT_SYSCORE);
 			break;
 		case ACT_ICON:
 			if (opt_folder >= 0 && opt_folder < n_folders) ip_start(IP_FOLDER, opt_folder);
@@ -1042,6 +1085,8 @@ int main(void)
 		if (dlg_t < 0.01f) dlg_t = 0.0f; else if (dlg_t > 0.99f) dlg_t = 1.0f;
 		ch_t = lerpf(ch_t, ch_open ? 1.0f : 0.0f, 0.3f);
 		if (ch_t < 0.01f) ch_t = 0.0f; else if (ch_t > 0.99f) ch_t = 1.0f;
+		ce_t = lerpf(ce_t, ce_open ? 1.0f : 0.0f, 0.3f);
+		if (ce_t < 0.01f) ce_t = 0.0f; else if (ce_t > 0.99f) ce_t = 1.0f;
 		ac_t = lerpf(ac_t, ac_open ? 1.0f : 0.0f, 0.3f);
 		if (ac_t < 0.01f) ac_t = 0.0f; else if (ac_t > 0.99f) ac_t = 1.0f;
 		mv_t = lerpf(mv_t, mv_open ? 1.0f : 0.0f, 0.3f);
@@ -1163,7 +1208,7 @@ int main(void)
 			float size = lerpf(98.0f, 120.0f, sel) * pt_menu_scale;
 			int a = (int)(lerpf(165, 255, sel) * su_bar);
 			if (i != cat) a = (int)(a * (1.0f - hide));         /* only the open category stays */
-			if (a > 2) draw_icon(pt_cat[i] ? pt_cat[i] : cat_tex[i], x, CAT_Y, size, a);
+			if (a > 2) draw_icon(col_picture(i), x, CAT_Y, size, a);
 			if (sel > 0.3f)
 				ptext_vc(x - ptext_width(22, col_name(i)) / 2.0f, CAT_Y + 58,
 				         WHITE((int)(255 * sel * (1.0f - fe) * su_bar)), 22, col_name(i));
@@ -1222,7 +1267,7 @@ int main(void)
 		/* "Options" pill, only where the triangle does something */
 		{
 			const Item *sit = menus[cur].count ? &menus[cur].items[menus[cur].sel] : NULL;
-			if (sit && item_has_options(cur, sit) && !dlg_open && !pk_open && !sw_open && !ip_open && !mv_open && !ac_open && !ch_open && !ime_active && page_open == PAGE_NONE && !launching)
+			if (sit && item_has_options(cur, sit) && !dlg_open && !pk_open && !sw_open && !ip_open && !mv_open && !ac_open && !ch_open && !ce_open && !ime_active && page_open == PAGE_NONE && !launching)
 				draw_options_pill((int)(255 * (1.0f - opt_t) * su_bar));
 		}
 
@@ -1252,6 +1297,7 @@ int main(void)
 		if (ac_t > 0.0f) draw_arrange(ac_t);
 		if (ip_t > 0.0f) draw_iconpick(ip_t);
 		if (ch_t > 0.0f) draw_chooser(ch_t, &pal);
+		if (ce_t > 0.0f) draw_colorpick(ce_t, &pal);
 		if (dlg_t > 0.0f) draw_dialog(dlg_t, dlg_l1, dlg_l2, dlg_force ? 2 : dlg_sel);
 
 		if (test_page) {

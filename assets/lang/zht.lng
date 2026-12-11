@@ -335,3 +335,20 @@ Uninstall "%.40s"?	要解除安裝「%.40s」嗎？
 The app is removed. Its saved data stays.	將移除此應用程式，儲存資料會保留。
 Uninstalled.	已解除安裝。
 The app could not be uninstalled.	無法解除安裝此應用程式。
+Confirm Button	確認按鈕
+Custom	自訂
+Custom color	自訂顏色
+Enter hex code	輸入十六進位代碼
+Core	核心
+All games of this system	此主機的所有遊戲
+Core for This Game	此遊戲的核心
+Core for This System	此主機的核心
+Keeps the LiveArea out of sight:\n- Turning the Vita on: VitaXMB opens by itself, no LiveArea.\n- Starting a game: the screen stays black while it loads.\n- Closing a game: VitaXMB opens again.\n- AutoBoot / NoLockScreen are off while it is installed.\nPressing the PS button in a game still shows the LiveArea.	讓 LiveArea 不再出現:\n- 開啟 Vita 時:VitaXMB 自動開啟,不顯示 LiveArea。\n- 啟動遊戲時:載入期間畫面保持黑色。\n- 結束遊戲時:VitaXMB 會再次開啟。\n- 安裝期間會停用 AutoBoot / NoLockScreen。\n在遊戲中按 PS 按鈕仍會顯示 LiveArea。
+VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: it can skip the lock screen, and it takes over\nfrom AutoBoot and NoLockScreen if you use them.\nRemoving NoLiveArea turns them back on.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	VitaXMB 已更新並替換了 NoLiveArea 外掛。\n新功能：可略過鎖定畫面，若您使用 AutoBoot\n和 NoLockScreen，將由它接手。\n移除 NoLiveArea 後會重新啟用它們。\n重新啟動前仍會使用舊版本。\n立即重新啟動以載入新版本。
+AutoBoot / NoLockScreen switched off.	已停用 AutoBoot / NoLockScreen。
+Skip Lock Screen	略過鎖定畫面
+Skip the lock screen?	要略過鎖定畫面嗎？
+This skips your passcode too:\nanyone who picks up the Vita can use it.	密碼也會一併略過：\n任何拿到 Vita 的人都能使用。
+Needs the No LiveArea plugin.	需要 No LiveArea 外掛。
+Cross	✕鈕
+Circle	○鈕

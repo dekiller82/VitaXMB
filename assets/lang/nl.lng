@@ -320,3 +320,20 @@ Uninstall "%.40s"?	“%.40s” verwijderen?
 The app is removed. Its saved data stays.	De app wordt verwijderd. De opgeslagen gegevens blijven staan.
 Uninstalled.	Verwijderd.
 The app could not be uninstalled.	De app kon niet worden verwijderd.
+Confirm Button	Bevestigingsknop
+Custom	Aangepast
+Custom color	Aangepaste kleur
+Enter hex code	Hexcode invoeren
+Core	Core
+All games of this system	Alle games van dit systeem
+Core for This Game	Core voor deze game
+Core for This System	Core voor dit systeem
+Keeps the LiveArea out of sight:\n- Turning the Vita on: VitaXMB opens by itself, no LiveArea.\n- Starting a game: the screen stays black while it loads.\n- Closing a game: VitaXMB opens again.\n- AutoBoot / NoLockScreen are off while it is installed.\nPressing the PS button in a game still shows the LiveArea.	Houdt de LiveArea uit beeld:\n- Vita aanzetten: VitaXMB opent vanzelf, zonder LiveArea.\n- Een spel starten: het scherm blijft zwart tijdens het laden.\n- Een spel sluiten: VitaXMB opent weer.\n- AutoBoot / NoLockScreen staan zolang uit.\nDe PS-knop in een spel toont nog steeds de LiveArea.
+VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: it can skip the lock screen, and it takes over\nfrom AutoBoot and NoLockScreen if you use them.\nRemoving NoLiveArea turns them back on.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	VitaXMB is bijgewerkt en heeft de NoLiveArea-plugin vervangen.\nNieuw: hij kan het vergrendelscherm overslaan en neemt het\nover van AutoBoot en NoLockScreen als je die gebruikt.\nVerwijder je NoLiveArea, dan staan ze weer aan.\nDe oude versie blijft geladen tot de herstart.\nHerstart nu om de nieuwe versie te laden.
+AutoBoot / NoLockScreen switched off.	AutoBoot / NoLockScreen uitgeschakeld.
+Skip Lock Screen	Vergrendelscherm overslaan
+Skip the lock screen?	Vergrendelscherm overslaan?
+This skips your passcode too:\nanyone who picks up the Vita can use it.	Ook je code wordt overgeslagen:\niedereen die de Vita pakt kan hem gebruiken.
+Needs the No LiveArea plugin.	Vereist de No LiveArea-plugin.
+Cross	Kruis
+Circle	Rondje

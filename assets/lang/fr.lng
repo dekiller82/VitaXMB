@@ -325,3 +325,20 @@ Uninstall "%.40s"?	Désinstaller « %.40s » ?
 The app is removed. Its saved data stays.	L’application est supprimée. Ses données sauvegardées restent.
 Uninstalled.	Désinstallée.
 The app could not be uninstalled.	Impossible de désinstaller l’application.
+Confirm Button	Bouton de validation
+Custom	Personnalisé
+Custom color	Couleur personnalisée
+Enter hex code	Saisir un code hexa
+Core	Cœur
+All games of this system	Tous les jeux de ce système
+Core for This Game	Cœur pour ce jeu
+Core for This System	Cœur pour ce système
+Keeps the LiveArea out of sight:\n- Turning the Vita on: VitaXMB opens by itself, no LiveArea.\n- Starting a game: the screen stays black while it loads.\n- Closing a game: VitaXMB opens again.\n- AutoBoot / NoLockScreen are off while it is installed.\nPressing the PS button in a game still shows the LiveArea.	Garde la LiveArea hors de vue :\n- À l'allumage de la Vita : VitaXMB s'ouvre seul, sans LiveArea.\n- Au lancement d'un jeu : l'écran reste noir pendant le chargement.\n- À la fermeture d'un jeu : VitaXMB se rouvre.\n- AutoBoot / NoLockScreen sont désactivés tant qu'il est installé.\nLe bouton PS dans un jeu affiche toujours la LiveArea.
+VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: it can skip the lock screen, and it takes over\nfrom AutoBoot and NoLockScreen if you use them.\nRemoving NoLiveArea turns them back on.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	VitaXMB a été mis à jour et a remplacé le plugin NoLiveArea.\nNouveau : il peut passer l'écran de verrouillage et remplace\nAutoBoot et NoLockScreen si vous les utilisez.\nRetirer NoLiveArea les réactive.\nL'ancienne version reste chargée jusqu'au redémarrage.\nRedémarrez maintenant pour charger la nouvelle version.
+AutoBoot / NoLockScreen switched off.	AutoBoot / NoLockScreen désactivés.
+Skip Lock Screen	Passer l'écran de verrouillage
+Skip the lock screen?	Passer l'écran de verrouillage ?
+This skips your passcode too:\nanyone who picks up the Vita can use it.	Le code est aussi ignoré :\ntoute personne prenant la Vita peut l'utiliser.
+Needs the No LiveArea plugin.	Nécessite le plugin No LiveArea.
+Cross	Croix
+Circle	Rond

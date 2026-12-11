@@ -334,3 +334,20 @@ Uninstall "%.40s"?	Удалить «%.40s»?
 The app is removed. Its saved data stays.	Приложение будет удалено. Сохранённые данные останутся.
 Uninstalled.	Удалено.
 The app could not be uninstalled.	Не удалось удалить приложение.
+Confirm Button	Кнопка подтверждения
+Custom	Свой
+Custom color	Свой цвет
+Enter hex code	Ввести hex-код
+Core	Ядро
+All games of this system	Все игры этой системы
+Core for This Game	Ядро для этой игры
+Core for This System	Ядро для этой системы
+Keeps the LiveArea out of sight:\n- Turning the Vita on: VitaXMB opens by itself, no LiveArea.\n- Starting a game: the screen stays black while it loads.\n- Closing a game: VitaXMB opens again.\n- AutoBoot / NoLockScreen are off while it is installed.\nPressing the PS button in a game still shows the LiveArea.	Скрывает LiveArea:\n- При включении Vita: VitaXMB открывается сам, без LiveArea.\n- При запуске игры: экран остаётся чёрным во время загрузки.\n- При закрытии игры: VitaXMB открывается снова.\n- AutoBoot / NoLockScreen отключены, пока он установлен.\nКнопка PS в игре по-прежнему показывает LiveArea.
+VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: it can skip the lock screen, and it takes over\nfrom AutoBoot and NoLockScreen if you use them.\nRemoving NoLiveArea turns them back on.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	VitaXMB обновлён и заменил плагин NoLiveArea.\nНовое: он может пропускать экран блокировки и заменяет\nAutoBoot и NoLockScreen, если вы их используете.\nПри удалении NoLiveArea они снова включаются.\nСтарая версия остаётся до перезагрузки.\nПерезагрузите сейчас, чтобы загрузить новую.
+AutoBoot / NoLockScreen switched off.	AutoBoot / NoLockScreen отключены.
+Skip Lock Screen	Пропуск экрана блокировки
+Skip the lock screen?	Пропускать экран блокировки?
+This skips your passcode too:\nanyone who picks up the Vita can use it.	Код-пароль тоже пропускается:\nлюбой, взявший Vita, сможет ею пользоваться.
+Needs the No LiveArea plugin.	Нужен плагин No LiveArea.
+Cross	Крест
+Circle	Круг

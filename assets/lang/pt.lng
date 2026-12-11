@@ -330,3 +330,20 @@ Uninstall "%.40s"?	Desinstalar “%.40s”?
 The app is removed. Its saved data stays.	O app é removido. Os dados salvos permanecem.
 Uninstalled.	Desinstalado.
 The app could not be uninstalled.	Não foi possível desinstalar o app.
+Confirm Button	Botão de confirmação
+Custom	Personalizado
+Custom color	Cor personalizada
+Enter hex code	Digitar código hex
+Core	Núcleo
+All games of this system	Todos os jogos deste sistema
+Core for This Game	Núcleo para este jogo
+Core for This System	Núcleo para este sistema
+Keeps the LiveArea out of sight:\n- Turning the Vita on: VitaXMB opens by itself, no LiveArea.\n- Starting a game: the screen stays black while it loads.\n- Closing a game: VitaXMB opens again.\n- AutoBoot / NoLockScreen are off while it is installed.\nPressing the PS button in a game still shows the LiveArea.	Mantém a LiveArea fora de vista:\n- Ao ligar a Vita: o VitaXMB abre sozinho, sem LiveArea.\n- Ao iniciar um jogo: o ecrã fica preto durante o carregamento.\n- Ao fechar um jogo: o VitaXMB abre novamente.\n- AutoBoot / NoLockScreen ficam desativados enquanto instalado.\nO botão PS num jogo continua a mostrar a LiveArea.
+VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: it can skip the lock screen, and it takes over\nfrom AutoBoot and NoLockScreen if you use them.\nRemoving NoLiveArea turns them back on.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	O VitaXMB foi atualizado e substituiu o plugin NoLiveArea.\nNovo: ele pode pular a tela de bloqueio e assume o lugar\ndo AutoBoot e do NoLockScreen, se você os usa.\nRemover o NoLiveArea os reativa.\nA versão antiga fica carregada até reiniciar.\nReinicie agora para carregar a nova versão.
+AutoBoot / NoLockScreen switched off.	AutoBoot / NoLockScreen desativados.
+Skip Lock Screen	Pular tela de bloqueio
+Skip the lock screen?	Pular a tela de bloqueio?
+This skips your passcode too:\nanyone who picks up the Vita can use it.	A senha também é pulada:\nquem pegar o Vita poderá usá-lo.
+Needs the No LiveArea plugin.	Requer o plugin No LiveArea.
+Cross	Cruz
+Circle	Círculo

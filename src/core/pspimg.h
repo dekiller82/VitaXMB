@@ -16,7 +16,7 @@ typedef struct {
 	int kind;                                     /* 0 EBOOT.PBP, 1 ISO, 2 CSO */
 	uint64_t size;                                /* the image's size (CSO: the uncompressed size) */
 	uint32_t block, nblocks, *index;              /* CSO */
-	int align;
+	int align, ver;
 	uint8_t *blk; int64_t blk_n;                  /* CSO: the block in cache */
 	uint8_t *raw;
 } PmSrc;
@@ -52,21 +52,46 @@ static int pm_src_open(PmSrc *s, const char *path)
 	s->size = (uint64_t)sz;
 	if (!memcmp(h, "\0PBP", 4)) { s->kind = 0; return 1; }
 	if (!memcmp(h, "CISO", 4)) {
-		uint32_t hs = pt_rd32(h + 4);
 		uint64_t total = (uint64_t)pt_rd32(h + 8) | (uint64_t)pt_rd32(h + 12) << 32;
 		s->block = pt_rd32(h + 16);
+		s->ver = h[20];
 		s->align = h[21];
-		if (s->block < 512 || s->block > 0x10000 || !total || hs < 24) { pm_src_close(s); return 0; }
+		/* the header-size field is not looked at: many compressors leave it 0, and the block index always follows the 24 bytes */
+		if (s->block < 512 || s->block > 0x80000 || !total) { pm_src_close(s); return 0; }
 		s->nblocks = (uint32_t)((total + s->block - 1) / s->block);
 		s->index = malloc((size_t)(s->nblocks + 1) * 4);
 		s->blk = malloc(s->block);
 		s->raw = malloc(s->block * 2 + 64);
-		if (!s->index || !s->blk || !s->raw || !pm_io_read(s, hs, s->index, (s->nblocks + 1) * 4)) { pm_src_close(s); return 0; }
+		if (!s->index || !s->blk || !s->raw || !pm_io_read(s, 24, s->index, (s->nblocks + 1) * 4)) { pm_src_close(s); return 0; }
 		s->kind = 2; s->size = total; s->blk_n = -1;
 		return 1;
 	}
 	s->kind = 1;
 	return 1;
+}
+
+/* one LZ4 block (CSO version 2); 1 when it filled the whole output */
+static int pm_lz4(const uint8_t *s, uint32_t sn, uint8_t *d, uint32_t dn)
+{
+	const uint8_t *se = s + sn;
+	uint32_t o = 0;
+	while (s < se && o < dn) {
+		unsigned tok = *s++;
+		uint32_t lit = tok >> 4, len = tok & 15;
+		if (lit == 15) { unsigned c; do { if (s >= se) return 0; c = *s++; lit += c; } while (c == 255); }
+		if (lit > (uint32_t)(se - s) || lit > dn - o) return 0;
+		memcpy(d + o, s, lit);
+		s += lit; o += lit;
+		if (o == dn) break;
+		if (se - s < 2) return 0;
+		uint32_t off = (uint32_t)s[0] | (uint32_t)s[1] << 8;
+		s += 2;
+		if (len == 15) { unsigned c; do { if (s >= se) return 0; c = *s++; len += c; } while (c == 255); }
+		len += 4;
+		if (!off || off > o || len > dn - o) return 0;
+		while (len--) { d[o] = d[o - off]; o++; }
+	}
+	return o == dn;
 }
 
 /* n bytes at off of the image (uncompressed) */
@@ -82,8 +107,11 @@ static int pm_src_read(PmSrc *s, uint64_t off, void *dst, uint32_t n)
 			uint64_t p0 = (uint64_t)(e0 & 0x7FFFFFFFu) << s->align, p1 = (uint64_t)(e1 & 0x7FFFFFFFu) << s->align;
 			uint32_t len = (uint32_t)(p1 - p0);
 			if (p1 < p0 || len > s->block * 2 + 64) return 0;
-			if (e0 & 0x80000000u) {                                   /* stored plain */
+			/* version 1: the top bit marks a block stored plain; version 2: a block as long as its content is plain, and the top bit marks LZ4 */
+			if (s->ver >= 2 ? len >= s->block : (e0 & 0x80000000u) != 0) {
 				if (len < s->block || !pm_io_read(s, p0, s->blk, s->block)) return 0;
+			} else if (s->ver >= 2 && (e0 & 0x80000000u)) {
+				if (!pm_io_read(s, p0, s->raw, len) || !pm_lz4(s->raw, len, s->blk, s->block)) return 0;
 			} else {
 				if (!pm_io_read(s, p0, s->raw, len)) return 0;
 				z_stream z;

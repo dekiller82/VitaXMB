@@ -325,3 +325,20 @@ Uninstall "%.40s"?	Disinstallare «%.40s»?
 The app is removed. Its saved data stays.	L’app viene rimossa. I dati salvati restano.
 Uninstalled.	Disinstallata.
 The app could not be uninstalled.	Impossibile disinstallare l’app.
+Confirm Button	Tasto di conferma
+Custom	Personalizzato
+Custom color	Colore personalizzato
+Enter hex code	Inserisci codice esadecimale
+Core	Core
+All games of this system	Tutti i giochi di questo sistema
+Core for This Game	Core per questo gioco
+Core for This System	Core per questo sistema
+Keeps the LiveArea out of sight:\n- Turning the Vita on: VitaXMB opens by itself, no LiveArea.\n- Starting a game: the screen stays black while it loads.\n- Closing a game: VitaXMB opens again.\n- AutoBoot / NoLockScreen are off while it is installed.\nPressing the PS button in a game still shows the LiveArea.	Tiene la LiveArea fuori vista:\n- All'accensione della Vita: VitaXMB si apre da solo, senza LiveArea.\n- Avviando un gioco: lo schermo resta nero durante il caricamento.\n- Chiudendo un gioco: VitaXMB si riapre.\n- AutoBoot / NoLockScreen sono disattivati finché è installato.\nIl tasto PS in un gioco mostra comunque la LiveArea.
+VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: it can skip the lock screen, and it takes over\nfrom AutoBoot and NoLockScreen if you use them.\nRemoving NoLiveArea turns them back on.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	VitaXMB è stato aggiornato e ha sostituito il plugin NoLiveArea.\nNovità: può saltare la schermata di blocco e sostituisce\nAutoBoot e NoLockScreen, se li usi.\nRimuovendo NoLiveArea tornano attivi.\nLa vecchia versione resta caricata fino al riavvio.\nRiavvia ora per caricare la nuova versione.
+AutoBoot / NoLockScreen switched off.	AutoBoot / NoLockScreen disattivati.
+Skip Lock Screen	Salta schermata di blocco
+Skip the lock screen?	Saltare la schermata di blocco?
+This skips your passcode too:\nanyone who picks up the Vita can use it.	Salta anche il codice:\nchiunque prenda la Vita può usarla.
+Needs the No LiveArea plugin.	Richiede il plugin No LiveArea.
+Cross	Croce
+Circle	Cerchio

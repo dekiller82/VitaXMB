@@ -175,7 +175,7 @@ static void draw_mover(float t)
 		int ta = ra * (sel ? 100 : 78) / 100;
 		float tx;
 		if (folder < 0) {
-			draw_icon_wh(cat_tex[mv_rows[i].col], 84, y, 30, 30, ta);
+			draw_icon_wh(col_picture(mv_rows[i].col), 84, y, 30, 30, ta);
 			tx = 112;
 			ptext_vc_fit(tx, y, WHITE(ta), 26, col_name(mv_rows[i].col), 540);
 		} else {

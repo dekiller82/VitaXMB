@@ -4,8 +4,8 @@ static void rescan_media(void);
 static void update_music_count(void);              /* media/media_scan.h */
 static void rebuild_game_lists(void);              /* core/folders.h */
 
-static const char *theme_names[13] = { "Automatic (by month)", "January", "February", "March", "April",
-	"May", "June", "July", "August", "September", "October", "November", "December" };
+static const char *theme_names[14] = { "Automatic (by month)", "January", "February", "March", "April",
+	"May", "June", "July", "August", "September", "October", "November", "December", "Custom" };
 static const char *launch_names[4] = { "A: standard", "B: open flag", "C: launch flag", "D: stay open" };
 
 /* shown through T() where they are drawn: the names of the themes are the PSP's own month names */
@@ -14,7 +14,11 @@ static void setting_text(int id, char *out, size_t n)
 {
 	const char *onoff[2] = { T("Off"), T("On") };
 	switch (id) {
-	case SET_THEME:   snprintf(out, n, "%s", T(theme_names[theme])); break;
+	case SET_THEME:
+		if (theme == THEME_CUSTOM) snprintf(out, n, "%s #%06X", T(theme_names[theme]), custom_rgb);
+		else snprintf(out, n, "%s", T(theme_names[theme]));
+		break;
+	case SET_CONFIRMBTN: snprintf(out, n, "%s", confirm_circle ? T("Circle") : T("Cross")); break;
 	case SET_CLOCK:   snprintf(out, n, "%s", clock24 ? T("24-hour") : T("12-hour")); break;
 	case SET_LANG:
 		if (lang_setting == 0) snprintf(out, n, "%s (%s)", T("Automatic"), lang_native[lang_system()]);
@@ -25,6 +29,7 @@ static void setting_text(int id, char *out, size_t n)
 	case SET_BOOTLOGO: snprintf(out, n, "%s", boot_logo ? "PSV / PlayStation Vita" : "PSP / PlayStation Portable"); break;
 	case SET_AUTOUPDATE: snprintf(out, n, "%s", onoff[auto_update]); break;
 	case SET_BATTPCT: snprintf(out, n, "%s", onoff[batt_pct]); break;
+	case SET_LOCKSKIP: snprintf(out, n, "%s", nla_on ? onoff[nla_lockskip()] : T("Unavailable")); break;
 	case SET_NOLA:    snprintf(out, n, "%s", nla_bundled() ? onoff[nla_on] : T("Unavailable")); break;
 	case SET_CONFIRM: snprintf(out, n, "%s", onoff[confirm_dialogs]); break;
 	case SET_LAUNCH:  snprintf(out, n, "%s", T(launch_names[launch_mode])); break;
@@ -59,7 +64,8 @@ static void theme_item_update(void)
 static void setting_change(int id, int dir)
 {
 	switch (id) {
-	case SET_THEME:   theme = (theme + dir + 13) % 13; break;
+	case SET_THEME:   theme = (theme + dir + 14) % 14; break;
+	case SET_CONFIRMBTN: confirm_circle = !confirm_circle; break;
 	case SET_CLOCK:   clock24 = !clock24; break;
 	case SET_LANG:
 		lang_setting = (lang_setting + (dir >= 0 ? 1 : -1) + LANG_COUNT + 1) % (LANG_COUNT + 1);
@@ -72,6 +78,7 @@ static void setting_change(int id, int dir)
 	case SET_AUTOUPDATE: auto_update = !auto_update; break;
 	case SET_BATTPCT: batt_pct = !batt_pct; break;
 	case SET_NOLA:    nla_toggle(); nla_on = nla_enabled(); break;
+	case SET_LOCKSKIP: if (nla_on) nla_set_lockskip(!nla_lockskip()); else note_show(T("Needs the No LiveArea plugin."), NULL); break;
 	case SET_CONFIRM: confirm_dialogs = !confirm_dialogs; break;
 	case SET_LAUNCH:  launch_mode = (launch_mode + dir + 4) % 4; break;
 	case SET_RETRO:   retro_emu = !retro_emu; break;

@@ -56,6 +56,14 @@ static int open_col = CAT_GAME;         /* the column it is in (kept apart: a fo
 /* The extra columns are drawn from a theme's own pictures, which a theme with full-height panels or strips has none for: its apps stay in Game then. */
 static int cols_limited(void) { return pt_blade_mode || pt_strip_mode; }
 
+/* The picture of a column. A PSP theme only has icons for the six stock columns, and our own pictures look out of place beside
+ * them: while a theme with a Game icon is on, every added column (Emulators, Utilities, the user's own) wears that one. */
+static vita2d_texture *col_picture(int c)
+{
+	if (c >= CAT_EMU && pt_cat[CAT_GAME]) return pt_cat[CAT_GAME];
+	return pt_cat[c] ? pt_cat[c] : cat_tex[c];
+}
+
 /* a lookup by title id through a hash of the assignment list (a few thousand placed retro games would make a plain walk slow);
  * the entries are only ever appended, so a new one is added to the hash as it is made, and a reload rebuilds it */
 #define ASSIGN_HASH 16384
@@ -452,7 +460,7 @@ static void rebuild_game_lists(void)
 			if (c < CAT_EMU || !col_exists(c) || (!na && !nf)) continue;
 			char sub[32];
 			snprintf(sub, sizeof(sub), T(na == 1 ? "%d app" : "%d apps"), na);
-			vita2d_texture *ft = cat_tex[c] ? cat_tex[c] : tex_folder;
+			vita2d_texture *ft = pt_active >= 0 ? tex_game_s : (cat_tex[c] ? cat_tex[c] : tex_folder);      /* with a theme: its game picture */
 			Item *it = add_item(M_MEMCARD, KIND_FOLDER, col_name(c), sub, NULL, ft);
 			if (it) { it->submenu = M_VCOL; it->value_id = c; }
 		}

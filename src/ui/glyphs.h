@@ -14,7 +14,8 @@ static int glyph_tex(const char *label, float cx, float cy, float r, int a)
 	return 1;
 }
 
-static void glyph_ring(float cx, float cy, float r, int a)
+/* The callers draw "cross" for confirm and "ring" for back; with Circle as confirm the two pictures change places. */
+static void glyph_circle_shape(float cx, float cy, float r, int a)
 {
 	if (glyph_tex("tex_circle", cx, cy, r, a)) return;
 	for (int i = 0; i < 40; i++) {
@@ -22,13 +23,33 @@ static void glyph_ring(float cx, float cy, float r, int a)
 		vita2d_draw_fill_circle(cx + cosf(ang) * r, cy + sinf(ang) * r, 1.7f, WHITE(a));
 	}
 }
-static void glyph_cross(float cx, float cy, float r, int a)
+static void glyph_cross_shape(float cx, float cy, float r, int a)
 {
 	if (glyph_tex("tex_cross", cx, cy, r, a)) return;
 	for (int k = -1; k <= 1; k++) {
 		vita2d_draw_line(cx - r, cy - r + k, cx + r, cy + r + k, WHITE(a));
 		vita2d_draw_line(cx - r, cy + r + k, cx + r, cy - r + k, WHITE(a));
 	}
+}
+static void glyph_ring(float cx, float cy, float r, int a) { if (confirm_circle) glyph_cross_shape(cx, cy, r, a); else glyph_circle_shape(cx, cy, r, a); }
+static void glyph_cross(float cx, float cy, float r, int a) { if (confirm_circle) glyph_circle_shape(cx, cy, r, a); else glyph_cross_shape(cx, cy, r, a); }
+
+/* A hint that names the buttons ("Cross", the two symbols) with confirm and back exchanged when Circle confirms. */
+static const char *btn_text(const char *s, char *out, size_t n)
+{
+	if (!confirm_circle) return s;
+	size_t o = 0;
+	while (*s && o + 8 < n) {
+		const char *r = NULL;
+		size_t l = 0;
+		if (!strncmp(s, "\xE2\x9C\x95", 3)) { r = "\xE2\x97\x8B"; l = 3; }
+		else if (!strncmp(s, "\xE2\x97\x8B", 3)) { r = "\xE2\x9C\x95"; l = 3; }
+		else if (!strncmp(s, "Cross", 5)) { r = "Circle"; l = 5; }
+		if (r) { o += (size_t)snprintf(out + o, n - o, "%s", r); s += l; }
+		else out[o++] = *s++;
+	}
+	out[o] = 0;
+	return out;
 }
 static void glyph_triangle(float cx, float cy, float r, int a)
 {

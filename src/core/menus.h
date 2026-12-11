@@ -31,10 +31,12 @@ static void build_menus(void)
 	add_value(M_VITAXMB, "Startup Animation", SET_STARTUP, tex_launch);
 	add_value(M_VITAXMB, "Game Boot Logo", SET_BOOTLOGO, tex_launch);
 	add_value(M_VITAXMB, "No LiveArea Plugin (beta)", SET_NOLA, tex_launch);
+	add_value(M_VITAXMB, "Skip Lock Screen", SET_LOCKSKIP, tex_launch);
 	add_value(M_VITAXMB, "Arrange Columns", SET_COLUMNS, tex_folder);
 	add_value(M_VITAXMB, "Organize Apps", SET_ORGANIZE, tex_folder);
 	add_value(M_VITAXMB, "Sort Apps into Columns", SET_SORT, tex_folder);
 	add_value(M_VITAXMB, "Confirmation Dialogs", SET_CONFIRM, tex_usb);
+	add_value(M_VITAXMB, "Confirm Button", SET_CONFIRMBTN, tex_usb);
 	add_value(M_VITAXMB, "Game Launch Method", SET_LAUNCH, tex_launch);
 	add_value(M_VITAXMB, "Retro Games Launcher", SET_RETRO, tex_launch);
 	add_value(M_VITAXMB, "Photo Category", SET_SHOW + CAT_PHOTO, tex_photo_s);

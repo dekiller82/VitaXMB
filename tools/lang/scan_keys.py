@@ -97,7 +97,7 @@ def scan():
     # the static tables and the items the menus are built from (their words are looked up where they are drawn)
     table('src/core/data.h', r'cat_names\[CAT_COUNT\]\s*=\s*\{(.*?)\};')
     table('src/ui/options.h', r'opt_names\[\d+\]\s*=\s*\{(.*?)\};')
-    table('src/core/settings.h', r'theme_names\[13\]\s*=\s*\{(.*?)\};')
+    table('src/core/settings.h', r'theme_names\[14\]\s*=\s*\{(.*?)\};')
     table('src/core/settings.h', r'launch_names\[4\]\s*=\s*\{(.*?)\};')
     table('src/core/sortwiz.h', r'sw_label\[SW_KINDS\]\s*=\s*\{(.*?)\};')
     table('src/core/sortwiz.h', r'sw_hint\[SW_KINDS\]\s*=\s*\{(.*?)\};')

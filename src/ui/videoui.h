@@ -672,10 +672,12 @@ static void vui_draw_help(int a)
 	vui_text_shadowed(480, 70, 34, T("Video player (BETA)"), a);
 	for (int i = 0; i < 8; i++) {
 		float y = 140 + i * 44;
-		ptext_vc(210, y, WHITE(a), 28, rows[i][0]);
+		char kb[32];
+		ptext_vc(210, y, WHITE(a), 28, btn_text(rows[i][0], kb, sizeof(kb)));
 		ptext_vc(380, y, WHITE(a * 90 / 100), VUI_TXT_SMALL, T(rows[i][1]));
 	}
-	vui_text_shadowed(480, 510, 22, T("In the control panel: the d-pad chooses, \xE2\x9C\x95 uses, \xE2\x97\x8B closes"), a * 80 / 100);
+	char fb[240];
+	vui_text_shadowed(480, 510, 22, btn_text(T("In the control panel: the d-pad chooses, \xE2\x9C\x95 uses, \xE2\x97\x8B closes"), fb, sizeof(fb)), a * 80 / 100);
 }
 
 static void vui_draw_info(int a)

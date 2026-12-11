@@ -10,7 +10,7 @@ static const char *cat_names[CAT_COUNT] = { "Settings", "Photo", "Music", "Video
 
 enum { KIND_INFO, KIND_APP, KIND_EXIT, KIND_FOLDER, KIND_VALUE, KIND_URI, KIND_PAGE, KIND_TRACK, KIND_VIDEO };
 /* values for KIND_VALUE rows */
-enum { SET_THEME, SET_CLOCK, SET_SOUND, SET_STARTUP, SET_CONFIRM, SET_LAUNCH, SET_ART, SET_EXTRA, SET_CUSTOM, SET_AUTOUPDATE, SET_BATTPCT, SET_NOLA, SET_BOOTLOGO, SET_LANG, SET_ORGANIZE, SET_SORT, SET_COLUMNS, SET_RETRO, SET_SHOW };   /* SET_SHOW + category: show / hide that category */
+enum { SET_THEME, SET_CLOCK, SET_SOUND, SET_STARTUP, SET_CONFIRM, SET_LAUNCH, SET_ART, SET_EXTRA, SET_CUSTOM, SET_AUTOUPDATE, SET_BATTPCT, SET_NOLA, SET_BOOTLOGO, SET_LANG, SET_ORGANIZE, SET_SORT, SET_COLUMNS, SET_RETRO, SET_CONFIRMBTN, SET_LOCKSKIP, SET_SHOW };   /* SET_SHOW + category: show / hide that category */
 /* values for KIND_PAGE rows */
 enum { PAGE_NONE, PAGE_SYSINFO, PAGE_GAMEINFO, PAGE_PLAYER, PAGE_UPDATE, PAGE_VIDEO, PAGE_TROPHY };
 
@@ -81,8 +81,12 @@ static void menus_init(void)
 	}
 }
 
-/* Theme: "monthly" (0) follows the PSP behaviour, 1..12 forces a month. */
+/* Theme: "monthly" (0) follows the PSP behaviour, 1..12 forces a month, THEME_CUSTOM is the user's own colour. */
+#define THEME_CUSTOM 13
+#define MONTH_CUSTOM 12       /* the "month" the background is drawn with for THEME_CUSTOM */
 static int theme = 0;
+static unsigned int custom_rgb = 0x1E6FD0;      /* 0xRRGGBB */
+static int confirm_circle;    /* 1: Circle confirms and Cross goes back */
 static int launch_mode = 0;   /* see launch_request() */
 static int art_decrypt = 0;   /* opt-in: decrypt missing LiveArea art via VitaShell modules */
 static int clock24 = 1;       /* 24-hour clock like the PSP capture */

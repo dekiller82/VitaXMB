@@ -49,10 +49,10 @@ static void config_load(void)
 {
 	SceUID fd = sceIoOpen(CONFIG_PATH, SCE_O_RDONLY, 0);
 	if (fd < 0) return;
-	int v[16] = { 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0 };
+	int v[18] = { 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0 };
 	int n = sceIoRead(fd, v, sizeof(v));
 	sceIoClose(fd);
-	if (n >= 4 && v[0] >= 0 && v[0] <= 12) theme = v[0];
+	if (n >= 4 && v[0] >= 0 && v[0] <= THEME_CUSTOM) theme = v[0];
 	if (n >= 8 && v[1] >= 0 && v[1] <= 3) launch_mode = v[1];
 	if (n >= 12 && (v[2] == 0 || v[2] == 1)) art_decrypt = v[2];
 	if (n >= 16 && (v[3] == 0 || v[3] == 1)) clock24 = v[3];
@@ -69,6 +69,8 @@ static void config_load(void)
 	if (n >= 56 && v[13] >= 0 && v[13] <= LANG_COUNT) lang_setting = v[13];
 	if (n >= 60 && (v[14] == 0 || v[14] == 1)) sort_asked = v[14];
 	if (n >= 64 && (v[15] == 0 || v[15] == 1)) retro_emu = v[15];
+	if (n >= 68 && (v[16] == 0 || v[16] == 1)) confirm_circle = v[16];
+	if (n >= 72 && v[17] >= 0 && v[17] <= 0xFFFFFF) custom_rgb = (unsigned)v[17];
 	cat_refresh_hidden(-1);
 }
 
@@ -85,7 +87,7 @@ static void config_save(void)
 	if (fd < 0) return;
 	int mask = 0;
 	for (int c = 0; c < CAT_COUNT; c++) if (cat_pref[c]) mask |= 1 << c;
-	int v[16] = { theme, launch_mode, art_decrypt, clock24, sound_on, startup_anim, confirm_dialogs, extra_storage, mask, auto_update, batt_pct, nla_asked, boot_logo, lang_setting, sort_asked, retro_emu };
+	int v[18] = { theme, launch_mode, art_decrypt, clock24, sound_on, startup_anim, confirm_dialogs, extra_storage, mask, auto_update, batt_pct, nla_asked, boot_logo, lang_setting, sort_asked, retro_emu, confirm_circle, (int)custom_rgb };
 	sceIoWrite(fd, v, sizeof(v));
 	sceIoClose(fd);
 }

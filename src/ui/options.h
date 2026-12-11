@@ -1,10 +1,10 @@
 #pragma once
 
 /* ---- Options panel (triangle) ---- */
-enum { OPT_START, OPT_INFO, OPT_REFRESH, OPT_NEWFOLDER, OPT_SELECT, OPT_RENAME, OPT_DELFOLDER, OPT_REMOVE, OPT_MOVE, OPT_MOVEFOLDER, OPT_ORGANIZE, OPT_TROPHIES, OPT_COLUMNS, OPT_ICON, OPT_UNINSTALL, OPT_RENAMEAPP };
-static const char *opt_names[16] = { "Start", "Information", "Refresh List", "New Folder", "Select Games",
-                                     "Rename Folder", "Delete Folder", "Remove from Folder", "Move to...", "Move Folder to...", "Organize Apps", "Trophies", "Arrange Columns", "Change Icon", "Uninstall", "Rename" };
-#define OPT_MAX 16
+enum { OPT_START, OPT_INFO, OPT_REFRESH, OPT_NEWFOLDER, OPT_SELECT, OPT_RENAME, OPT_DELFOLDER, OPT_REMOVE, OPT_MOVE, OPT_MOVEFOLDER, OPT_ORGANIZE, OPT_TROPHIES, OPT_COLUMNS, OPT_ICON, OPT_UNINSTALL, OPT_RENAMEAPP, OPT_CORE, OPT_SYSCORE };
+static const char *opt_names[18] = { "Start", "Information", "Refresh List", "New Folder", "Select Games",
+                                     "Rename Folder", "Delete Folder", "Remove from Folder", "Move to...", "Move Folder to...", "Organize Apps", "Trophies", "Arrange Columns", "Change Icon", "Uninstall", "Rename", "Core for This Game", "Core for This System" };
+#define OPT_MAX 18
 
 /* a column that holds apps and folders (everything on the bar but Settings and Game, whose lists are Memory Stick) */
 static int is_host_col(int m) { return m < CAT_COUNT && m != CAT_SETTINGS && m != CAT_GAME; }
@@ -56,6 +56,13 @@ static int options_for(int m, const Item *it, int *ids, int *folder, int *newcol
 	} else {
 		ids[n++] = OPT_INFO; ids[n++] = OPT_REFRESH;
 	}
+	if (app && it->rix > 0 && n + 2 <= OPT_MAX) {                              /* a retro game: its core, after Start and Information */
+		int at = 0;
+		while (at < n && (ids[at] == OPT_START || ids[at] == OPT_INFO)) at++;
+		memmove(ids + at + 2, ids + at, (size_t)(n - at) * sizeof(ids[0]));
+		ids[at] = OPT_CORE; ids[at + 1] = OPT_SYSCORE;
+		n += 2;
+	}
 	return n;
 }
 
@@ -89,7 +96,7 @@ static void draw_options_panel(float t, const int *ids, int n, int sel, const Pa
 	int a = (int)(255 * e);
 	if (!pt_opt_hidden[ctx]) draw_side_panel(px, a, pal);
 	const float os = pt_opt[ctx].scale > 0.1f ? pt_opt[ctx].scale : 1.0f, row = 40.0f * os, fs = 28.0f * os * pt_opt_k;
-	float y0 = 353.0f + pt_opt[ctx].dy - (n - 1) * row / 2.0f;
+	float y0 = fminf(353.0f + pt_opt[ctx].dy - (n - 1) * row / 2.0f, 524.0f - (n - 1) * row);
 	for (int i = 0; i < n; i++) {
 		float y = y0 + i * row;
 		if (i == sel) vita2d_draw_rectangle(px + 3, y - row / 2 + 1, SCREEN_W - px - 3, row - 2, RGBA8(255, 255, 255, a * 20 / 100));
