@@ -14,6 +14,7 @@
 #define NLA_MARK     "#VitaXMB# "              /* put in front of a plugin line we switched off */
 #define NLA_DIR      "ux0:data/NoLiveArea"
 #define NLA_LOCKFLAG NLA_DIR "/nolockscreen"
+#define NLA_READY    NLA_DIR "/vxready"        /* written by VitaXMB after its first frame: the plugin keeps the screen black until then */
 #define NLA_TOOK_NLS 1
 #define NLA_TOOK_AB  2
 static const char *const nla_configs[2] = { "ux0:tai/config.txt", "ur0:tai/config.txt" };
@@ -29,9 +30,10 @@ static float note_s;
 	"Pressing the PS button in a game still shows the LiveArea."
 /* shown when an update replaced the plugin file: what changed in the plugin (update this text with every release that changes it) */
 #define NLA_NEWS "VitaXMB was updated and replaced the NoLiveArea plugin.\n" \
-	"New: it can skip the lock screen, and it takes over\n" \
-	"from AutoBoot and NoLockScreen if you use them.\n" \
-	"Removing NoLiveArea turns them back on.\n" \
+	"New: the screen stays black until VitaXMB is really\n" \
+	"on screen, so the old LiveArea never shows between\n" \
+	"two screens. VitaXMB also no longer starts twice\n" \
+	"when the Vita turns on.\n" \
 	"The old version stays loaded until the Vita restarts.\n" \
 	"Restart now to load the new version."
 static int nla_reboot_ask;        /* set after the plugin was installed / removed: the Vita must restart to apply it */
@@ -64,6 +66,15 @@ static int nla_write(const char *path, const void *data, int len)
 	int w = len ? sceIoWrite(fd, data, (SceSize)len) : 0;
 	sceIoClose(fd);
 	return w == len ? 0 : -1;
+}
+
+/* tells the NoLiveArea plugin that something of VitaXMB is on the screen (it lifts its cover); once per run */
+static volatile int vx_ready_sent;
+static void vx_ready(void)
+{
+	if (vx_ready_sent) return;
+	vx_ready_sent = 1;
+	nla_write(NLA_READY, "1", 1);
 }
 
 static int nla_bundled(void)

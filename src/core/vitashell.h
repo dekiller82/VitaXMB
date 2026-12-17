@@ -46,6 +46,7 @@ static int vs_init(void)
 /* Unload whatever this app loaded, so VitaShell can load its own copies later. */
 static void vs_shutdown(void)
 {
+	clocks_normal();                                             /* every launch and exit goes through here: the start-up clocks never reach another app */
 	if (vs_user_id >= 0) { sceKernelStopUnloadModule(vs_user_id, 0, NULL, 0, NULL, NULL); vs_user_id = -1; }
 	if (vs_kernel_id >= 0) { taiStopUnloadKernelModule(vs_kernel_id, 0, NULL, 0, NULL, NULL); vs_kernel_id = -1; }
 	if (vs_patch_id >= 0) { taiStopUnloadKernelModule(vs_patch_id, 0, NULL, 0, NULL, NULL); vs_patch_id = -1; }

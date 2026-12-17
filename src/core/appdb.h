@@ -35,24 +35,66 @@ static void appdb_free(void *p) { free(p); }
 static int appdb_state;                 /* 0 not tried, 1 database open, -1 not available */
 static sqlite3 *appdb;
 
+#define APPDB_STAMP CONFIG_DIR "/app.db.stamp"
+
+/* "size year-month-day hour:minute:second.micro" of the system's database: when it is the same as when the copy was made, the copy is still good
+ * (copying several MB took most of a start-up). Any doubt (no stamp, no copy, other size) copies again. */
+static int appdb_stamp(char *out, size_t n)
+{
+	SceIoStat st;
+	if (sceIoGetstat(APPDB_SRC, &st) < 0) return 0;
+	snprintf(out, n, "%u %d-%d-%d %d:%d:%d.%u", (unsigned)st.st_size, st.st_mtime.year, st.st_mtime.month, st.st_mtime.day,
+	         st.st_mtime.hour, st.st_mtime.minute, st.st_mtime.second, (unsigned)st.st_mtime.microsecond);
+	return 1;
+}
+
+static int appdb_copy_fresh(const char *stamp)
+{
+	SceIoStat cs, ss;
+	char saved[80] = "";
+	if (sceIoGetstat(APPDB_COPY, &cs) < 0 || cs.st_size <= 0) return 0;
+	if (sceIoGetstat(APPDB_SRC, &ss) < 0 || (SceOff)cs.st_size != ss.st_size) return 0;
+	SceUID f = sceIoOpen(APPDB_STAMP, SCE_O_RDONLY, 0);
+	if (f < 0) return 0;
+	int n = sceIoRead(f, saved, sizeof(saved) - 1);
+	sceIoClose(f);
+	if (n <= 0) return 0;
+	saved[n] = 0;
+	return strcmp(saved, stamp) == 0;
+}
+
 static int appdb_copy(void)
 {
+	char stamp[80];
+	int have_stamp = appdb_stamp(stamp, sizeof(stamp));
+	if (have_stamp && appdb_copy_fresh(stamp)) { TL("  appdb: copy still current"); return 1; }
 	SceUID in = sceIoOpen(APPDB_SRC, SCE_O_RDONLY, 0);
 	if (in < 0) return 0;
+	sceIoRemove(APPDB_STAMP);                        /* a copy that is being made is never taken for a good one */
 	SceUID out = sceIoOpen(APPDB_COPY, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
 	if (out < 0) { sceIoClose(in); return 0; }
-	static uint8_t buf[32 * 1024];
+	static uint8_t buf[128 * 1024];
 	int n, ok = 1;
 	while ((n = sceIoRead(in, buf, sizeof(buf))) > 0)
 		if (sceIoWrite(out, buf, n) != n) { ok = 0; break; }
 	sceIoClose(in);
 	sceIoClose(out);
-	return ok && n >= 0;
+	ok = ok && n >= 0;
+	if (ok && have_stamp) {
+		char again[80];
+		if (appdb_stamp(again, sizeof(again)) && !strcmp(again, stamp)) {      /* the database did not change while it was copied */
+			SceUID sf = sceIoOpen(APPDB_STAMP, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+			if (sf >= 0) { sceIoWrite(sf, stamp, strlen(stamp)); sceIoClose(sf); }
+		}
+	}
+	return ok;
 }
 
 /* Opens the database (a copy of it, else the original) once per call of appdb_begin(). */
+static void appdb_tc_reset(void);
 static void appdb_begin(void)
 {
+	appdb_tc_reset();
 	if (appdb) { sqlite3_close(appdb); appdb = NULL; }
 	appdb_state = 0;
 }
@@ -85,8 +127,64 @@ static int appdb_open(void)
 	return 1;
 }
 
+/* The titles already read from the database, kept in a file next to the copy for as long as the database's stamp is the same: the next start
+ * does not even load the SQLite module (the module and the open cost ~300 ms). Format: the stamp on line 1, then "titleid<TAB>title". */
+#define APPDB_TITLES CONFIG_DIR "/app.titles"
+#define APPDB_TMAX 48
+static struct { char id[16]; char title[64]; } appdb_tc[APPDB_TMAX];
+static int appdb_tn, appdb_tc_loaded, appdb_tc_ok;
+static char appdb_tc_stamp[80];
+
+static void appdb_tc_reset(void) { appdb_tc_loaded = 0; }
+
+static void appdb_tc_load(void)
+{
+	appdb_tc_loaded = 1;
+	appdb_tn = 0;
+	appdb_tc_ok = appdb_stamp(appdb_tc_stamp, sizeof(appdb_tc_stamp));
+	if (!appdb_tc_ok) return;
+	FILE *f = fopen(APPDB_TITLES, "rb");
+	if (!f) return;
+	char line[160];
+	if (!fgets(line, sizeof(line), f) || (line[strcspn(line, "\r\n")] = 0, strcmp(line, appdb_tc_stamp) != 0)) { fclose(f); return; }
+	while (appdb_tn < APPDB_TMAX && fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		char *tab = strchr(line, '\t');
+		if (!tab || tab == line || !tab[1] || tab - line >= (int)sizeof(appdb_tc[0].id)) continue;
+		*tab = 0;
+		snprintf(appdb_tc[appdb_tn].id, sizeof(appdb_tc[0].id), "%s", line);
+		snprintf(appdb_tc[appdb_tn].title, sizeof(appdb_tc[0].title), "%s", tab + 1);
+		appdb_tn++;
+	}
+	fclose(f);
+}
+
+static void appdb_tc_add(const char *id, const char *title)
+{
+	if (!appdb_tc_ok || appdb_tn >= APPDB_TMAX || strlen(id) >= sizeof(appdb_tc[0].id) || strchr(title, '\t') || strchr(title, '\n') || strchr(title, '\r')) return;
+	snprintf(appdb_tc[appdb_tn].id, sizeof(appdb_tc[0].id), "%s", id);
+	snprintf(appdb_tc[appdb_tn].title, sizeof(appdb_tc[0].title), "%s", title);
+	appdb_tn++;
+	FILE *f = fopen(APPDB_TITLES, "wb");
+	if (!f) return;
+	fprintf(f, "%s\n", appdb_tc_stamp);
+	for (int i = 0; i < appdb_tn; i++) fprintf(f, "%s\t%s\n", appdb_tc[i].id, appdb_tc[i].title);
+	fclose(f);
+}
+
 /* The title LiveArea shows for a title id; 1 and out filled when the database knows it. */
+static int appdb_title_db(const char *titleid, char *out, size_t n);
 static int appdb_title(const char *titleid, char *out, size_t n)
+{
+	if (!appdb_tc_loaded) appdb_tc_load();
+	for (int i = 0; i < appdb_tn; i++)
+		if (!strcmp(appdb_tc[i].id, titleid)) { snprintf(out, n, "%s", appdb_tc[i].title); return 1; }
+	if (!appdb_title_db(titleid, out, n)) return 0;
+	appdb_tc_add(titleid, out);
+	return 1;
+}
+
+static int appdb_title_db(const char *titleid, char *out, size_t n)
 {
 	if (!appdb_open()) return 0;
 	sqlite3_stmt *st = NULL;

@@ -20,6 +20,33 @@ static void xlog(const char *fmt, ...)
 	sceIoClose(fd);
 }
 
+/* Start-up timing: "T+ <ms since the process began> ms <step>" in log.txt (one open/append per line, startup only). */
+/* The lines are kept in memory until the second frame is out (tl_flush): an open/append/close on ux0 per line cost far more than it measured. */
+static char tl_buf[8192];
+static volatile unsigned tl_len;
+static volatile int tl_live, tl_lk;
+static void tl_log(const char *s)
+{
+	unsigned ms = (unsigned)(sceKernelGetProcessTimeWide() / 1000);
+	while (__sync_lock_test_and_set(&tl_lk, 1)) { }
+	if (tl_live) { __sync_lock_release(&tl_lk); xlog("T+ %u ms %s\n", ms, s); return; }
+	char line[160];
+	int n = snprintf(line, sizeof(line), "T+ %u ms %s\n", ms, s);
+	if (n > 0 && tl_len + (unsigned)n < sizeof(tl_buf)) { memcpy(tl_buf + tl_len, line, (size_t)n); tl_len += (unsigned)n; }
+	__sync_lock_release(&tl_lk);
+}
+static void tl_flush(void)
+{
+	while (__sync_lock_test_and_set(&tl_lk, 1)) { }
+	if (!tl_live) {
+		tl_live = 1;
+		SceUID fd = sceIoOpen(CONFIG_DIR "/log.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0777);
+		if (fd >= 0) { if (tl_len) sceIoWrite(fd, tl_buf, tl_len); sceIoClose(fd); }
+	}
+	__sync_lock_release(&tl_lk);
+}
+#define TL(s) tl_log(s)
+
 /* Breadcrumbs for freezes. Debug builds only. The lines are queued in memory and a helper thread (dbg_thread, remote.h) writes them out
  * every 100 ms: file access on this console can stall a thread for tens of milliseconds, which must never happen on the frame loop. */
 #ifdef VITAXMB_DEBUG
