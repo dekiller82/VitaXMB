@@ -13,6 +13,11 @@
 #include <psp2/power.h>
 #include <psp2/appmgr.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/ctrl.h>
+#include <psp2/display.h>
+#include <psp2/sharedfb.h>
+#include <psp2/audioout.h>
+#include <psp2/kernel/sysmem.h>
 #include <stdarg.h>
 
 /* NLA_DEBUG (cmake -DNLA_DEBUG=ON) adds the tracing hooks, the per-event log and the one-shot probes; the release build has none of them */
@@ -23,6 +28,7 @@
 #endif
 
 #include "lockscreen_pattern.h"
+static int hp_on; static volatile int hp_req, hp_open, hp_cancel; static unsigned hp_done_at; static int hp_busy(void); static void hp_press(const char *why);
 
 #define LOGDIR "ux0:data/NoLiveArea"
 #define LOGFILE LOGDIR "/log.txt"
@@ -54,6 +60,7 @@ static volatile int vxSeen;  /* an app was activated since boot (VitaXMB, at boo
 #define EARLY_FLAG LOGDIR "/earlylaunch"
 #define EARLY_PENDING LOGDIR "/early.pending"
 static volatile int early_done, early_dead;
+static volatile unsigned boot12At;   /* shell event 0x12 (end of the shell's start-up), 15/12 */
 static void early_ok(void) { if (!early_dead) sceIoRemove(EARLY_PENDING); }
 static volatile unsigned vxId;
 
@@ -416,25 +423,111 @@ static void vx_learn(unsigned id) { if (!is_vx(id) && nvx < 8) vxids[nvx++] = id
 static volatile int hv_mode;                       /* the flag existed at start */
 static void hv_request(unsigned ms);
 static void hv_release(void);
+/* ---- paint mode (file PAINT_FLAG, 15/12): instead of switching the panel off, the shell keeps the screen and every
+ * frame it posts during the cover is filled with one colour before it is shown, and for PAINT_TAIL ms after the cover ends
+ * (the system's launch picture plays a moment after a game activates). User mode only: hooks on the shell's display imports.
+ * PAINT_PENDING exists during a painted window; found at start = the last one died, the mode switches itself off. */
+#define PAINT_FLAG LOGDIR "/paint"
+#define PAINT_PENDING LOGDIR "/paint.pending"
+#define PAINT_TAIL 1500
+#define PAINT_COLOR 0xFF803010u                     /* A B G R: a deep PSP blue */
+static volatile int paint_mode, paint_on, paint_was;
+static volatile unsigned paint_tail_until;
+static volatile unsigned pc_calls[3], pc_win[3], pc_painted, pc_bad;
+static volatile unsigned pl_w, pl_h, pl_pitch, pl_fmt, pl_base, pl_which;
+static tai_hook_ref_t ds_ref[3]; static SceUID ds_h[3] = { -1, -1, -1 };
+static int paint_active(void);
+static void paint_fb(int which, const SceDisplayFrameBuf *f) {
+  pc_calls[which]++;
+  if ((unsigned)f < 0x80000000u || ((unsigned)f & 3)) return;
+  pl_which = which; pl_w = f->width; pl_h = f->height; pl_pitch = f->pitch; pl_fmt = f->pixelformat; pl_base = (unsigned)f->base;
+  if (!paint_active()) return;
+  pc_win[which]++;
+  if (f->size != sizeof(SceDisplayFrameBuf) || !f->base || f->pixelformat != 0 || f->width == 0 || f->width > 1920 ||
+      f->height == 0 || f->height > 1088 || f->pitch < f->width) { pc_bad++; return; }
+  unsigned *px = (unsigned *)f->base;
+  for (unsigned y = 0; y < f->height; y++) { unsigned *row = px + y * f->pitch; for (unsigned x = 0; x < f->width; x++) row[x] = PAINT_COLOR; }
+  pc_painted++;
+}
+static int ds0_p(const SceDisplayFrameBuf *f, int sync) { paint_fb(0, f); return TAI_CONTINUE(int, ds_ref[0], f, sync); }
+static int ds1_p(const SceDisplayFrameBuf *f, int sync) { paint_fb(1, f); return TAI_CONTINUE(int, ds_ref[1], f, sync); }
+static int ds2_p(int head, int index, const SceDisplayFrameBuf *f, int sync) { paint_fb(2, f); return TAI_CONTINUE(int, ds_ref[2], head, index, f, sync); }
+/* the shell draws into the shared framebuffer (SceSharedFb, library 0x32A0442E): Begin gives the buffers, End hands the frame over */
+static tai_hook_ref_t sf_ref[4]; static SceUID sf_h[4] = { -1, -1, -1, -1 };
+static volatile unsigned sf_calls[4], sf_b0, sf_b1, sf_stride, sf_w, sf_h_, sf_idx, sf_size, sf_painted;
+static void sf_fill(unsigned base) {
+  if (base < 0x60000000u || (base & 3) || sf_w == 0 || sf_w > 1920 || sf_h_ == 0 || sf_h_ > 1088 || sf_stride < sf_w || sf_stride > 2048) { pc_bad++; return; }
+  unsigned *px = (unsigned *)base;
+  for (unsigned y = 0; y < sf_h_; y++) { unsigned *row = px + y * sf_stride; for (unsigned x = 0; x < sf_w; x++) row[x] = PAINT_COLOR; }
+}
+static int sfB_p(SceUID id, SceSharedFbInfo *info) {
+  int r = TAI_CONTINUE(int, sf_ref[0], id, info); sf_calls[0]++;
+  if (r >= 0 && info && (unsigned)info >= 0x80000000u) { sf_b0 = (unsigned)info->fb_base; sf_b1 = (unsigned)info->fb_base2; sf_stride = info->stride; sf_w = info->width; sf_h_ = info->height; sf_idx = info->index; sf_size = info->fb_size; }
+  return r;
+}
+static int sfE_p(SceUID id) {
+  sf_calls[1]++;
+  if (paint_active()) { pc_win[0]++; if (sf_b0) sf_fill(sf_b0); if (sf_b1 && sf_b1 != sf_b0) sf_fill(sf_b1); sf_painted++; pc_painted++; }
+  return TAI_CONTINUE(int, sf_ref[1], id);
+}
+static int sfUB_p(int a, int b, int c, int d) { sf_calls[2]++; return TAI_CONTINUE(int, sf_ref[2], a, b, c, d); }
+static int sfUE_p(int a, int b, int c, int d) { sf_calls[3]++; return TAI_CONTINUE(int, sf_ref[3], a, b, c, d); }
 static void cover_request(unsigned ms) {
   if (!vx_installed()) return;
   if (hv_mode) { hv_request(ms); return; }
   if (cover_dead && ms > 8000) ms = 8000; cover_until = now_ms() + ms; release_at = 0; cover_want = 1;
 }
-static void cover_release(void) { hv_release(); cover_want = 0; if (covering) release_at = now_ms() + 300; }
+static volatile unsigned cover_delay = 300;           /* ms between the release request and the screen coming back (60 once VitaXMB has drawn something)
+ */
+static int paint_active(void) { return paint_mode && (paint_on || (paint_tail_until && now_ms() < paint_tail_until)); }
+static void cover_release(void) { hv_release(); cover_want = 0; if (covering) release_at = now_ms() + cover_delay; cover_delay = 300; }
+/* Keep the cover until VitaXMB has really drawn its first frame. VitaXMB creates VX_READY right after its first swap (when the
+ * plugin is installed); do_launch removes it before every launch so an old one is never taken. The wait ends when the file
+ * appears, when another app activates, or after VX_WAIT_MS at the latest (the cover is then released whatever happens). */
+#define VX_READY LOGDIR "/vxready"
+#define VX_WAIT_MS 10000
+static volatile unsigned vx_wait_until, vx_wait_start;
+static int vx_is(unsigned id) { return is_vx(id) || (vxId && id == vxId); }
+static void vx_wait_end(int ready_seen) {
+  unsigned dt = now_ms() - vx_wait_start;
+  vx_wait_until = 0;
+  if (!ready_seen) put("cover released: timeout (VitaXMB never signalled ready)\n");
+  else {
+    char line[64], dg[12]; int p = 0, n = 0;
+    const char *a = "cover released: VitaXMB ready after "; for (int i = 0; a[i]; i++) line[p++] = a[i];
+    do { dg[n++] = '0' + dt % 10; dt /= 10; } while (dt && n < 11);
+    while (n) line[p++] = dg[--n];
+    const char *b = " ms\n"; for (int i = 0; b[i]; i++) line[p++] = b[i];
+    line[p] = 0; put(line);
+  }
+  if (ready_seen) cover_delay = 60;
+  cover_release();
+}
 
 /* int sceAppMgrReceiveShellEvent(void *ev): the shell's event pump */
+static void say(const char *a, unsigned v);
+static int game_active(void);
+static int file_exists(const char *p);
+static unsigned kf_game_launch(void);
+extern volatile unsigned psAt;
 static int ev_patched(unsigned *ev) {
   int r = TAI_CONTINUE(int, ev_ref, ev);
   if (r >= 0 && ev) {
     unsigned ty = ev[0];
     if (ty == 0x11 && !ready) {
-      ready = 1; readyAt = now_ms(); lastAct = readyAt; DBG(modmap_once();)
+      ready = 1; readyAt = now_ms(); lastAct = readyAt; say("shell ready at ms ", readyAt); say("  = ms since power-on ", (unsigned)sceKernelGetSystemTimeWide() / 1000u); DBG(modmap_once();)
       if (hv_mode && !vxSeen) hv_request(30000);   /* boot: no LiveArea home between the shell being ready and VitaXMB */
     }
     DBG(if (psconfirm_pending && ready) { psconfirm_pending = 0; psconfirm_run(); })
-    if (ty == 2 && vx_left_at && now_ms() - vx_left_at < 1500) { vx_left_at = 0; cover_request(20000); }
+    if (ty == 2 && vx_left_at && now_ms() - vx_left_at < 1500) { vx_left_at = 0; if (file_exists("ux0:data/kfreeze/active")) put("game launch: kfreeze shows its screen, no cover\n"); else cover_request(20000); }
     if (ready) hide_tick();
+    { static int bev_n; unsigned dt = now_ms() - readyAt;          /* boot study (15/12): every shell event in the 6 s after "ready", as type<<16 | ms after ready */
+      if (ready && bev_n < 48 && dt < 6000) { bev_n++; say("boot ev ", (ty << 16) | (dt & 0xffff)); }
+      if (ty == 0x12 && ready && !boot12At) { boot12At = now_ms(); say("boot ev 0x12 at ms ", boot12At); }
+      if (ty == 8 && hp_on && ready && game_active()) hp_press("event 8");
+      if (ty == 8 && ready && dt >= 6000 && game_active() && !psAt) { psAt = now_ms() + 300; put("Home in a game (shell event 8)\n"); }   /* 15/12: seen on each Home press in MH3 */
+      static int gev_n;                                              /* Home study (15/12): shell events while a game is in front, type<<16 | ev[1] low bits */
+      if (ready && dt >= 6000 && gev_n < 80 && game_active()) { gev_n++; say("game ev ", (ty << 16) | (ev[1] & 0xffff)); } }
     if (ty == 2 || ty == 3 || ty == 4) lastAct = now_ms();
     if (ty == 4 && ev[2] == 0 && ev[8] == 0x424d5856 && ev[9] == 0x30303030) vxId = ev[5];
 #ifdef NLA_DEBUG
@@ -485,7 +578,7 @@ static volatile unsigned pendingAt;
  * sceDisplayGetFrameBuf crashed the whole shell process twice (it only works for whichever
  * process currently owns the display slot, which the shell cannot be assumed to hold here) --
  * replaced by the read-only widget map above (maproot_once) instead of guessing at writes. */
-static volatile unsigned psAt, lastPs, psLaunchedAt;
+volatile unsigned psAt; static volatile unsigned lastPs, psLaunchedAt;
 /* fresh app-id lookups: one = a launch (cover the loading screen), a burst of 3+ within a few
  * ms = the shell building LiveArea for a PS press (then, with a game running, start VitaXMB) */
 static volatile unsigned fresh_t[8], fresh_n, decideAt;
@@ -529,6 +622,16 @@ static void hv_release(void) {
   if (!hv_on) return;
   hv_on = 0; sceIoRemove(HIDE_PENDING); put("hide off (an app is in front)\n");
 }
+#define VX_TID "VXMB00001"
+static int app_running(const char *tid) { SceUID id = -1; return sceAppMgrGetIdByName(&id, tid) >= 0 && id > 0; }
+/* Called just before every launch of VitaXMB that happens under the cover: hold the cover until VX_READY shows up.
+ * Not when VitaXMB already runs (it would only be resumed and never signal) and not in hide mode. */
+static void vx_wait_arm(void) {
+  sceIoRemove(VX_READY);
+  if (!hv_mode && !app_running(VX_TID)) {          /* (a launch without any cover just has nothing to hold) */
+    vx_wait_start = now_ms(); vx_wait_until = vx_wait_start + VX_WAIT_MS;
+  }
+}
 static void launch_schedule(const char *why, unsigned delay_ms) {
   if (!vx_installed()) { put("launch skipped: VitaXMB is not installed\n"); return; }
   launch_why = why; launch_tries = 0; launch_at = now_ms() + delay_ms; launch_req = 1;
@@ -537,9 +640,12 @@ static void do_launch(void) {
   if (now_ms() < launch_at) return;
   launch_req = 0;
   if (!vx_installed()) return;
+  vx_wait_arm();
   int r = TAI_CONTINUE(int, UriLaunch_ref, 0x20000, VX_URI);
   put(launch_why); say(" launch result ", (unsigned)r);
-  if (r >= 0 && verify_n < 2) { verify_at = now_ms() + 2500; verify_n++; }   /* the first launch can end on the LiveArea page only */
+  if (r < 0 && launch_tries >= 8) vx_wait_until = 0;                          /* every try failed: nothing to wait for */
+  /* VitaXMB needs 2-5 s to start: the check comes late enough not to start it twice (cold boot used to launch it twice) */
+  if (r >= 0 && verify_n < 2) { verify_at = now_ms() + 8000; verify_n++; }   /* the first launch can end on the LiveArea page only */
   /* the destroy of the old app can still be running; AppMgr then refuses for a moment, so try again shortly */
   if (r < 0 && launch_tries < 8) { launch_tries++; launch_at = now_ms() + 250; launch_req = 1; }
 }
@@ -572,14 +678,85 @@ static void relaunch_request(void) {
   launch_schedule("relaunch", 120);
 }
 
-OBSA(Activate, act_add(a); pendingAt = 0; vxSeen = 1; vx_left_at = 0; early_ok(); hide_release(); cover_release())
-OBSA(Deactivate, act_del(a); if (is_vx(a)) vx_left_at = now_ms())
+/* An app was activated. A game releases the cover as always. VitaXMB, when we launched it under the cover, does not: it needs
+ * a few more seconds before its first frame, so the cover stays until VX_READY appears (watchdog) or VX_WAIT_MS passed. */
+static void on_activate(unsigned id) {
+  if (vx_wait_until && vx_is(id)) return;
+  vx_wait_until = 0;
+  if (!is_vx(id) && !vx_is(id)) cover_delay = 1000;
+  /* VitaXMB may have switched the panel off itself just before the launch (layout.h launch_request): if our cover is not on,
+   * take it over now so the normal release switches the panel back on */
+  if (!is_vx(id) && !vx_is(id) && !covering) { covering = 1; cover_want = 0; cover_until = now_ms() + 2000; put("activate: panel taken over\n"); }   /* a game: the system shrink-to-game picture plays ~1 s after it activates; the game itself shows black then anyway (15/12 16 h 40) */
+  cover_release();
+}
+OBSA(Activate, act_add(a); pendingAt = 0; vxSeen = 1; vx_left_at = 0; early_ok(); hide_release(); on_activate(a))
+
+/* 16/12: the PSP start-game jingle stopped when VitaXMB was closed for the game. VitaXMB starts it on Cross and writes
+ * its start time (system clock, us) in JINGLE_FILE; this thread holds the jingle (read from VitaXMB's own assets at start-up,
+ * never during a launch) and, when VitaXMB goes away, plays the rest from where it is now, on its own port, then closes it. */
+#define JINGLE_FILE LOGDIR "/jingle"
+#define JINGLE_PCM "ux0:app/VXMB00001/assets/sounds/startgame.pcm"
+#define JG 1024
+static volatile unsigned long long jg_t0;   /* start time read from JINGLE_FILE, 0 = none */
+static void jingle_poll(void) {                                /* from the watchdog: picks the start time up before VitaXMB goes */
+  SceUID f = sceIoOpen(JINGLE_FILE, SCE_O_RDONLY, 0);
+  if (f < 0) return;
+  unsigned long long t = 0; int n = sceIoRead(f, &t, 8); sceIoClose(f); sceIoRemove(JINGLE_FILE);
+  if (n == 8 && t) { jg_t0 = t; put("jingle start time taken\n"); }
+}
+static int jingle_thread(SceSize args, void *argp) {
+  (void)args; (void)argp;
+  sceKernelDelayThread(20 * 1000 * 1000);                     /* after start-up, so it never slows the boot */
+  SceUID fd = sceIoOpen(JINGLE_PCM, SCE_O_RDONLY, 0);
+  if (fd < 0) { put("jingle: no startgame.pcm\n"); return 0; }
+  int size = sceIoLseek32(fd, 0, SCE_SEEK_END); sceIoLseek32(fd, 0, SCE_SEEK_SET);
+  if (size <= 0 || size > 0x100000) { sceIoClose(fd); put("jingle: bad size\n"); return 0; }
+  SceUID mb = sceKernelAllocMemBlock("nla_jingle", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, (size + 0xFFFF) & ~0xFFFF, NULL);
+  if (mb < 0) { sceIoClose(fd); say("jingle: no memory ", (unsigned)mb); return 0; }
+  short *pcm = NULL; sceKernelGetMemBlockBase(mb, (void **)&pcm);
+  int got = sceIoRead(fd, pcm, size); sceIoClose(fd);
+  if (got != size) { say("jingle: read ", (unsigned)got); return 0; }
+  int frames = size / 4;
+  static short buf[JG * 2];
+  say("jingle ready, frames ", (unsigned)frames);
+  for (;;) {
+    sceKernelDelayThread(20000);                              /* VitaXMB writes the file and stops its sound at once: no gap to wait for */
+    jingle_poll();
+    if (!jg_t0) continue;
+    unsigned long long t0 = jg_t0; jg_t0 = 0;
+    long long el = (long long)(sceKernelGetSystemTimeWide() - t0);
+    int pos = el > 0 ? (int)(el * 48 / 1000) : 0;
+    say("jingle taken over, ms since VitaXMB started it ", (unsigned)(el / 1000));
+    if (pos >= frames - JG) continue;
+    int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, JG, 48000, SCE_AUDIO_OUT_MODE_STEREO);
+    if (port < 0) port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_VOICE, JG, 48000, SCE_AUDIO_OUT_MODE_STEREO);
+    say("  jingle port ", (unsigned)port);
+    if (port < 0) continue;
+    int fade = 0;
+    while (pos < frames) {
+      int n = frames - pos < JG ? frames - pos : JG;
+      for (int i = 0; i < JG; i++) {
+        int l = 0, r = 0;
+        if (i < n) { l = pcm[(pos + i) * 2]; r = pcm[(pos + i) * 2 + 1]; }
+        if (fade < 240) { l = l * fade / 240; r = r * fade / 240; fade++; }   /* 5 ms fade-in: no click at the joint */
+        buf[i * 2] = (short)l; buf[i * 2 + 1] = (short)r;
+      }
+      sceAudioOutOutput(port, buf);
+      pos += n;
+    }
+    sceAudioOutOutput(port, NULL);
+    sceAudioOutReleasePort(port);
+    put("  jingle done\n");
+  }
+  return 0;
+}
+OBSA(Deactivate, act_del(a); if (is_vx(a)) vx_left_at = now_ms();)
 /* VitaXMB writes ADR_FLAG just before it starts Adrenaline (PSPEMUCFW). Adrenaline 8.0.2 froze the Vita on
  * its second launch (kernel module loaded) after the display cover switched the screen off and on again, so
  * for 30 s after the flag no cover is started. LiveArea may show briefly instead of a black screen. */
 #define ADR_FLAG LOGDIR "/adrenaline"
 static volatile unsigned adr_until;
-OBSA(Destroy, act_del(a); if (a != vxId && !is_vx(a)) { if (hv_mode && fr_h >= 0) relaunch_request(); else pendingAt = now_ms() + 400; cover_request(15000); })
+OBSA(Destroy, act_del(a); if (a != vxId && !is_vx(a)) { if (hv_mode && fr_h >= 0) relaunch_request(); else pendingAt = now_ms() + 150; cover_request(15000); })
 #ifdef NLA_DEBUG
 OBS(LiveBoard, 0, 0)
 OBS(LaunchShell, 0, 0) OBS(LaunchName2, 0, 0) OBS(Quit, 0, 0) OBS(SuspendBg, 0, 0)
@@ -603,6 +780,7 @@ static int Stat_p(unsigned id, unsigned *out) {
     put("PS press detected (foreground app status lookup, real game)\n");
     DBG(maproot_once();)
     psconfirm_pending = 1;  /* run at the next safe point (top of the event loop), not from here */
+    if (!psAt) psAt = now_ms() + 400;   /* 15/12: with ux0:data/NoLiveArea/psquit, the watchdog starts VitaXMB: the system asks to close the game */
   }
   if (r >= 0 && out && out[3] == 0 && out[4] == 0 && id >= 0x10000 && (id & 0xffff) >= 4 && (id & 0xffff) <= 0x40 && !(id & 1)) fresh_note();
 #ifdef NLA_DEBUG
@@ -632,10 +810,8 @@ static int Stat_p(unsigned id, unsigned *out) {
  *     This is the safety net for a missed Destroy event;
  *   - after any launch of VitaXMB the plugin checks 2.5 s later that it is running, and launches once more if only LiveArea opened.
  * ux0:data/VitaXMB/return.off turns the safety net and the retry off (the hooks keep working). */
-#define VX_TID "VXMB00001"
 #define REQ_FILE "ux0:data/VitaXMB/launch.req"
 #define RET_OFF "ux0:data/VitaXMB/return.off"
-static int app_running(const char *tid) { SceUID id = -1; return sceAppMgrGetIdByName(&id, tid) >= 0 && id > 0; }
 static int running_game(char *tid, SceUID *pid, int *home) {
   SceInt32 ids[8];
   int n = sceAppMgrGetRunningAppIdListForShell(ids, 8), found = 0;
@@ -657,7 +833,137 @@ static int still_alive(const char *tid, SceUID pid) {
   if (app_running(tid)) return 1;
   return pid > 0 && sceAppMgrGetNameById(pid, name) >= 0;
 }
+
+/* ---- Home panel (16/12): Home in a game = a PSP-like "Quit the game?" panel (kfreeze draws it).
+ * On only if ux0:data/kfreeze/home exists at start. While it is open the shell gets no buttons and no touch
+ * (its hidden LiveArea must not react); this module reads the pad itself. Cross confirms, Circle or Home = No,
+ * the cursor starts on No. No: the game is resumed (same as tapping it). Yes: the game is closed, then VitaXMB. */
+#include <psp2/touch.h>
+#define HOME_FLAG "ux0:data/kfreeze/home"
+int kfreezeHome(int state, const char *tid);           /* kfreeze syscall (weak import: absent = error, nothing breaks) */
+static int hp_sel; static unsigned hp_yes_at; static char hp_tid[16]; static SceUID hp_pid; static unsigned hp_t0, hp_prev;
+static int hp_after_yes; static char hp_last_tid[16]; static SceUID hp_last_pid;
+static int hp_busy(void) { return hp_open || (hp_done_at && now_ms() - hp_done_at < (hp_after_yes ? 6000 : 300)); }   /* 17/12: after No, Home works again at once */
+static tai_hook_ref_t hc_ref[10], ht_ref[4]; static SceUID hc_h[10], ht_h[4];
+static void hc_clear(SceCtrlData *d, int r, int neg) { for (int i = 0; i < r; i++) { d[i].buttons = neg ? 0xFFFFFFFFu : 0; d[i].lx = d[i].ly = d[i].rx = d[i].ry = 128; } }
+/* the shell reads the PS (Home) button in its pad buffer (it has the rights): its rising edge is the Home press.
+ * Shell event 8 never came on 16/12 night, so this is the main detector; it only raises a flag (no card write here). */
+static volatile int hp_pad_ps, hp_ps_down; static volatile unsigned hp_ps_seen;
+static void hc_ps(const SceCtrlData *d, int r, int neg) {
+  if (neg || r <= 0) return;
+  int down = (d[r - 1].buttons & SCE_CTRL_PSBUTTON) != 0;
+  if (down && !hp_ps_down) { hp_ps_seen++; hp_pad_ps = 1; }
+  hp_ps_down = down;
+}
+#define HC(I, NEG) static int hc##I##_p(int port, SceCtrlData *d, int n) { int r = TAI_CONTINUE(int, hc_ref[I], port, d, n); if (r > 0 && d) { hc_ps(d, r, NEG); if (hp_open) hc_clear(d, r, NEG); } return r; }
+HC(0,0) HC(1,0) HC(2,0) HC(3,0) HC(4,0) HC(5,0) HC(6,0) HC(7,0) HC(8,1) HC(9,1)
+#define HT(I) static int ht##I##_p(SceUInt32 port, SceTouchData *d, SceUInt32 n) { int r = TAI_CONTINUE(int, ht_ref[I], port, d, n); if (hp_open && r > 0 && d) for (int i = 0; i < r; i++) d[i].reportNum = 0; return r; }
+HT(0) HT(1) HT(2) HT(3)
+static void hp_hooks(void) {
+  static const unsigned cn[10] = { 0xA9C3CED6, 0x67E7AB83, 0x15F81E8C, 0xC4226A3E, 0xA59454D3, 0xE2D99296, 0x860BF292, 0xA7178860, 0x104ED1A7, 0x15F96FB0 };
+  void *cf[10] = { hc0_p, hc1_p, hc2_p, hc3_p, hc4_p, hc5_p, hc6_p, hc7_p, hc8_p, hc9_p };
+  static const unsigned tn[4] = { 0xFF082DF0, 0x169A1D58, 0x3AD3D0A1, 0x39401BEA };
+  void *tf[4] = { ht0_p, ht1_p, ht2_p, ht3_p };
+  unsigned okc = 0, okt = 0;
+  for (int i = 0; i < 10; i++) { hc_h[i] = taiHookFunctionImport(&hc_ref[i], "SceShell", TAI_ANY_LIBRARY, cn[i], cf[i]); if (hc_h[i] >= 0) okc |= 1u << i; }
+  for (int i = 0; i < 4; i++) { ht_h[i] = taiHookFunctionImport(&ht_ref[i], "SceShell", TAI_ANY_LIBRARY, tn[i], tf[i]); if (ht_h[i] >= 0) okt |= 1u << i; }
+  say("home panel on; shell pad hooks (bits) ", okc); say("  shell touch hooks (bits) ", okt);
+}
+static void hp_unhook(void) {
+  for (int i = 0; i < 10; i++) if (hc_h[i] >= 0) taiHookRelease(hc_h[i], hc_ref[i]);
+  for (int i = 0; i < 4; i++) if (ht_h[i] >= 0) taiHookRelease(ht_h[i], ht_ref[i]);
+}
+static int running_game(char *tid, SceUID *pid, int *home);
+static int still_alive(const char *tid, SceUID pid);
+/* one Home press fires both detectors (event 8, then the PS burst ~0.1 s later): a second press counts after 1 s only */
+static void hp_press(const char *why) {
+  if (hp_open) { if (now_ms() - hp_t0 > 1000) hp_cancel = 1; return; }
+  if (hp_busy() || hp_req) return;
+  hp_req = 1; put("home: "); put(why); put("\n");
+}
+static unsigned hp_game_at, hp_no_at; static int hp_no_retry;   /* 17/12: the panel opens at the release of Home, the shell has paused the game at the press: a game in front up to 1 s ago counts */
+static int hp_game_recent(void) { return game_active() || (hp_game_at && now_ms() - hp_game_at < 1000); }
+static void hp_tick(void) {
+  if (!hp_on) return;
+  if (game_active()) hp_game_at = now_ms();
+  { static int ga_prev; int ga = game_active();                /* a game comes to the front: kfreeze composes its panel ahead */
+    if (ga && !ga_prev) { char t[16]; SceUID pp; int hh; if (running_game(t, &pp, &hh)) { sceClibStrncpy(hp_last_tid, t, 15); hp_last_tid[15] = 0; hp_last_pid = pp; kfreezeHome(6, t); } }
+    ga_prev = ga; }
+  { static unsigned plast; int pc = kfreezeHome(10, 0); if (pc >= 0 && ((unsigned)pc >> 16) != plast) { plast = (unsigned)pc >> 16; say("PS release, ms held ", (unsigned)pc & 0xffff); } }
+  { static int kinit; static unsigned klast; int c = kfreezeHome(9, 0);       /* Home presses counted by the kernel */
+    if (c >= 0) { if (!kinit) { kinit = 1; klast = (unsigned)c; } else if ((unsigned)c != klast) { klast = (unsigned)c; say("kernel PS press, count ", klast); say("  presses<<16 | last press ms ", (unsigned)kfreezeHome(10, 0)); say("  game in front / ms since ", (game_active() << 31) | (hp_game_at ? (now_ms() - hp_game_at) & 0xffffff : 0xffffff)); if (hp_open || hp_game_recent()) hp_press("kernel PS"); } } }
+  if (hp_pad_ps) { hp_pad_ps = 0; say("pad PS press, count ", hp_ps_seen); if (game_active()) hp_press("pad PS"); }
+  if (!hp_open && !hp_req) { int ks = kfreezeHome(12, 0); if (ks == 1 || ks == 2) { hp_req = 1; put("home: kernel panel adopted\n"); } }   /* never leave a kernel-opened panel without its answer reader */
+  if (hp_req && !hp_open) {
+    hp_req = 0; int home = 0;
+    if (!running_game(hp_tid, &hp_pid, &home)) {
+      if (!hp_last_tid[0]) { char kt[16]; if (kfreezeHome(13, kt) == 0) { kt[15] = 0; sceClibStrncpy(hp_last_tid, kt, 15); hp_last_tid[15] = 0; hp_last_pid = 0; put("home: game told by kfreeze: "); put(kt); put("\n"); } }
+      if (hp_last_tid[0] && still_alive(hp_last_tid, hp_last_pid)) { sceClibStrncpy(hp_tid, hp_last_tid, 15); hp_tid[15] = 0; hp_pid = hp_last_pid; put("home: game from memory\n"); }
+      else { put("home: no game found\n"); return; } }
+    hp_open = 1;                                              /* the shell is blind from now on */
+    int kst = kfreezeHome(12, 0); int r = kst >= 1 ? 0 : kfreezeHome(1, hp_tid);   /* 17/12: the kernel may have opened it itself at the press */
+    if (kst >= 1) put("home: opened by the kernel\n");
+    if (r < 0) { hp_open = 0; say("home: kfreeze refused ", (unsigned)r); return; }
+    hp_sel = 0; hp_cancel = 0; hp_t0 = now_ms();
+    SceCtrlData pd; sceClibMemset(&pd, 0, sizeof(pd)); sceCtrlPeekBufferPositive(0, &pd, 1); hp_prev = pd.buttons;
+    put("home: panel open for "); put(hp_tid); put("\n");
+    return;
+  }
+  if (hp_yes_at && (file_exists(VX_READY) || now_ms() - hp_yes_at > 8000)) {
+    say(file_exists(VX_READY) ? "home: VitaXMB ready after ms " : "home: no VitaXMB ready in ms ", now_ms() - hp_yes_at);
+    hp_yes_at = 0; kfreezeHome(4, 0);
+  }
+  if (hp_no_at && !game_active() && !hp_no_retry && now_ms() - hp_no_at > 1000) {
+    hp_no_retry = 1; char uri[48]; const char *pre = "psgm:play?titleid="; int k = 0; while (pre[k]) { uri[k] = pre[k]; k++; } for (int i = 0; hp_tid[i] && k < 47; i++) uri[k++] = hp_tid[i]; uri[k] = 0;
+    say("home: no, game still away after 1 s, asked again ", (unsigned)TAI_CONTINUE(int, UriLaunch_ref, 0x20000, uri)); }
+  if (hp_no_at && game_active()) { say("home: no, game in front after ms ", now_ms() - hp_no_at); hp_no_at = 0; kfreezeHome(7, 0); }
+  { static int linit; static unsigned llast; int lc = kfreezeHome(11, 0);   /* a long Home press: the panel goes, the shell shows its quick menu */
+    if (lc >= 0) { if (!linit) { linit = 1; llast = (unsigned)lc; } else if ((unsigned)lc != llast) { llast = (unsigned)lc; put("home: long press\n");
+      if (hp_open) { hp_open = 0; hp_done_at = 0; kfreezeHome(5, 0); put("home: panel closed for the quick menu\n"); } } } }
+  if (!hp_open) return;
+  SceCtrlData pd; sceClibMemset(&pd, 0, sizeof(pd)); sceCtrlPeekBufferPositive(0, &pd, 1);
+  unsigned nw = pd.buttons & ~hp_prev; hp_prev = pd.buttons;
+  int choice = -1;
+  if (nw & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN)) { hp_sel = !hp_sel; kfreezeHome(hp_sel ? 2 : 1, 0); }
+  if (nw & SCE_CTRL_CROSS) choice = hp_sel;
+  if ((nw & SCE_CTRL_CIRCLE) || hp_cancel) choice = 0;
+  if (choice < 0 && now_ms() - hp_t0 > 55000) { choice = 0; put("home: no answer in 55 s\n"); }
+  if (choice < 0) return;
+  { unsigned tw = now_ms(), tr0 = now_ms();               /* 17/12: Cross still held reached the game when it resumed (a cut-scene started): wait for the release */
+    do { sceClibMemset(&pd, 0, sizeof(pd)); sceCtrlPeekBufferPositive(0, &pd, 1); if (!(pd.buttons & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE))) break; sceKernelDelayThread(10000); } while (now_ms() - tw < 1500);
+    if (hp_cancel) {                                         /* 17/12: answered with Home: wait for its release too (the shell acts on it), then 150 ms */
+      unsigned th = now_ms();
+      while (kfreezeHome(14, 0) == 1 && now_ms() - th < 800) sceKernelDelayThread(10000);   /* Home still down (kernel) */
+      sceKernelDelayThread(150000);
+      say("home: answered with Home, ms to its release + 150 ", now_ms() - th); }
+    say("home: answer, ms to button release ", now_ms() - tr0); }
+  if (choice == 0) {
+    hp_after_yes = 0;
+    char uri[48]; const char *pre = "psgm:play?titleid="; int k = 0; while (pre[k]) { uri[k] = pre[k]; k++; } for (int i = 0; hp_tid[i] && k < 47; i++) uri[k++] = hp_tid[i]; uri[k] = 0;
+    int r = TAI_CONTINUE(int, UriLaunch_ref, 0x20000, uri);
+    kfreezeHome(0, 0);
+    say("home: no, game resumed ", (unsigned)r); hp_no_at = now_ms(); hp_no_retry = 0;
+  } else {
+    kfreezeHome(3, 0); hp_after_yes = 1;
+    lastLaunch = now_ms();                                    /* the "app destroyed" path must not launch VitaXMB a second time */
+    int r = sceAppMgrDestroyOtherApp(); say("home: yes, close the game ", (unsigned)r);
+    unsigned t = now_ms();
+    while (still_alive(hp_tid, hp_pid) && now_ms() - t < 6000) sceKernelDelayThread(20000);
+    say("home: game gone after ms ", now_ms() - t);
+    lastLaunch = now_ms();
+    r = TAI_CONTINUE(int, UriLaunch_ref, 0x20000, VX_URI);
+    if (r < 0) { sceKernelDelayThread(250000); r = TAI_CONTINUE(int, UriLaunch_ref, 0x20000, VX_URI); }
+    say("home: VitaXMB launch ", (unsigned)r);
+    sceIoRemove(VX_READY); hp_yes_at = now_ms();             /* VitaXMB writes VX_READY with its first frame: then the panel goes */
+  }
+  hp_open = 0; hp_done_at = now_ms();
+}
 static char p_armed[16]; static SceUID p_pid; static int p_from_vx, p_gone; static unsigned p_req_at;
+/* a game launch from VitaXMB is under way and the kfreeze kernel module is active (it shows its own screen until the game draws) */
+static unsigned kf_game_launch(void) {
+  if (!file_exists("ux0:data/kfreeze/active")) return 0;
+  return file_exists(REQ_FILE) || (p_req_at && now_ms() - p_req_at < 20000);
+}
 static void poll_tick(void) {
   if (!ready || file_exists(DISABLE_FILE) || !vx_installed()) return;
   char tid[16]; SceUID pid = -1; int home;
@@ -666,7 +972,8 @@ static void poll_tick(void) {
   if (home) verify_at = 0;                                          /* VitaXMB is up: the launch worked */
   if (verify_at && now_ms() >= verify_at) {
     verify_at = 0;
-    if (!home && !game && !launch_req && !file_exists(RET_OFF)) { put("poll: VitaXMB not running after the launch, launching again\n"); cover_request(8000); launch_schedule("verify", 0); }
+    /* safety net only: VitaXMB counts as started when it is in the app list, under that name (still starting) or signalled ready */
+    if (!home && !game && !launch_req && !app_running(VX_TID) && !file_exists(VX_READY) && !file_exists(RET_OFF)) { put("poll: VitaXMB not running after the launch, launching again\n"); cover_request(8000); launch_schedule("verify", 0); }
   }
   if (game) {
     if (sceClibStrncmp(p_armed, tid, 16)) {
@@ -732,8 +1039,8 @@ static void lock_install(void) {
 static int watchdog(SceSize args, void *argp) {
   (void)args; (void)argp;
   for (;;) {
-    sceKernelDelayThread(100 * 1000);
-    { static int pt; if (++pt >= 3) { pt = 0; poll_tick(); } }   /* about every 300 ms */
+    sceKernelDelayThread((vx_wait_until || pendingAt || launch_req) ? 20 * 1000 : 100 * 1000);      /* 20 ms while the cover waits for VitaXMB or a launch is due */
+    { static unsigned pt_at; if (now_ms() - pt_at >= 300) { pt_at = now_ms(); poll_tick(); } }   /* about every 300 ms */
     if (lock_pending && now_ms() >= 40000) { lock_pending = 0; sceIoRemove(LOCK_PENDING); }
     DBG(if (ready && !cgd_done && now_ms() - readyAt > 1500) { cgd_done = 1; cgd_install(); })
     DBG(cgd_flush(); hl_flush();)
@@ -751,13 +1058,19 @@ static int watchdog(SceSize args, void *argp) {
       if (ef < 0) early_done = 1;
       else {
         char nb[16]; int n = sceIoRead(ef, nb, 15); sceIoClose(ef);
-        unsigned at = 0; for (int i = 0; i < n && nb[i] >= '0' && nb[i] <= '9'; i++) at = at * 10 + (nb[i] - '0');
-        if (!at) at = 8000;
-        if (now_ms() >= at) {
+        int rel = n > 0 && nb[0] == 'r';                       /* "r1500": that long after the shell's ready event, whatever the clock says */
+        int evm = n > 0 && nb[0] == 'e';                       /* "e300": that long after shell event 0x12 (start-up finished); 8 s after ready if it never comes */
+        unsigned at = 0; for (int i = rel || evm; i < n && nb[i] >= '0' && nb[i] <= '9'; i++) at = at * 10 + (nb[i] - '0');
+        if (!rel && !evm && !at) at = 8000;
+        int go = evm ? ((boot12At && now_ms() >= boot12At + at) || now_ms() >= readyAt + 8000)
+                     : (rel ? now_ms() >= readyAt + at : now_ms() >= at);
+        if (go) {
+          if (evm) say(boot12At ? "early launch after 0x12, ms " : "early launch: no 0x12 in 8 s, ms ", now_ms());
           early_done = 1;
           SceUID pf = sceIoOpen(EARLY_PENDING, SCE_O_WRONLY | SCE_O_CREAT, 0777);
           if (pf >= 0) sceIoClose(pf);
           put("early launch\n");
+          cover_request(15000);                 /* black until VitaXMB has drawn its first frame (vx_wait_arm in do_launch) */
           launch_schedule("early", 0);          /* started from the shell's main thread by the frame hook */
           if (fr_h < 0) do_launch();            /* no frame hook: this thread starts it, as before */
         }
@@ -766,18 +1079,34 @@ static int watchdog(SceSize args, void *argp) {
     if (cover_want && !covering) {
       cover_want = 0;
       if (adr_until && now_ms() < adr_until) { put("cover skipped (adrenaline)\n"); goto nocover; }
+      if (kf_game_launch() || hp_busy()) { put("cover skipped (kfreeze shows its screen during the game launch)\n"); goto nocover; }
       SceUID cf = sceIoOpen(COVER_FLAG, SCE_O_RDONLY, 0), df = sceIoOpen(DISABLE_FILE, SCE_O_RDONLY, 0);
       if (cf >= 0) sceIoClose(cf);
       if (df >= 0) sceIoClose(df);
       if (cf >= 0 && df < 0 && vx_installed()) {
         SceUID pf = sceIoOpen(COVER_PENDING, SCE_O_WRONLY | SCE_O_CREAT, 0777);
         if (pf >= 0) sceIoClose(pf);
-        scePowerRequestDisplayOff(); covering = 1; put("cover on\n");
+        if (paint_mode) { paint_on = 1; covering = 1; put("cover on (paint)\n"); }
+        else { scePowerRequestDisplayOff(); covering = 1; put("cover on\n"); }
       }
     }
     nocover:
+    { int act = paint_active();
+      if (act && !paint_was) { paint_was = 1; pc_win[0] = pc_win[1] = pc_win[2] = 0; pc_painted = pc_bad = 0;
+        SceUID f = sceIoOpen(PAINT_PENDING, SCE_O_WRONLY | SCE_O_CREAT, 0777); if (f >= 0) sceIoClose(f); }
+      if (!act && paint_was) { paint_was = 0; sceIoRemove(PAINT_PENDING);
+        say("paint window: painted ", pc_painted); say("  calls in window ds0/ds1/ds2 ", (pc_win[0] << 20) | (pc_win[1] << 10) | pc_win[2]);
+        say("  rejected ", pc_bad); say("  calls since start ds0 ", pc_calls[0]); say("  ds1 ", pc_calls[1]); say("  ds2 ", pc_calls[2]);
+        say("  last fb which ", pl_which); say("  w ", pl_w); say("  h ", pl_h); say("  pitch ", pl_pitch); say("  fmt ", pl_fmt); say("  base ", pl_base);
+        say("  sf calls B ", sf_calls[0]); say("  sf calls E ", sf_calls[1]); say("  sf calls UB ", sf_calls[2]); say("  sf calls UE ", sf_calls[3]);
+        say("  sf b0 ", sf_b0); say("  sf b1 ", sf_b1); say("  sf stride ", sf_stride); say("  sf w ", sf_w); say("  sf h ", sf_h_); say("  sf idx ", sf_idx); say("  sf size ", sf_size); } }
+    if (vx_wait_until) {                                   /* VitaXMB was started under the cover: wait for its first frame */
+      if (file_exists(VX_READY)) vx_wait_end(1);
+      else if (now_ms() >= vx_wait_until) vx_wait_end(0);
+    }
     if (covering && ((release_at && now_ms() >= release_at) || now_ms() >= cover_until)) {
-      scePowerRequestDisplayOn(); covering = 0; release_at = 0; sceIoRemove(COVER_PENDING); put("cover off\n");
+      if (paint_mode) { paint_tail_until = now_ms() + PAINT_TAIL; paint_on = 0; } else scePowerRequestDisplayOn();
+      covering = 0; release_at = 0; sceIoRemove(COVER_PENDING); put("cover off\n");
     }
     if (decideAt && now_ms() >= decideAt) {
       unsigned t = now_ms(); int c = 0;
@@ -786,11 +1115,12 @@ static int watchdog(SceSize args, void *argp) {
       /* 3+ fresh-id lookups within ~40 ms is the shell building LiveArea for a PS press (a launch makes
        * exactly one). With a game running, ask the shell's own "close the game?" dialog instead. */
       if (c >= 3) {
-        if (game_active()) { put("PS burst with a game running\n"); psconfirm_pending = 1; }
+        if (game_active() && hp_on) hp_press("PS burst"); if (game_active()) { put("PS burst with a game running\n"); psconfirm_pending = 1; if (!psAt) psAt = now_ms() + 300; }   /* 15/12: this detector is the one that fires on his console */
         else put("PS burst, no game running\n");
       }
       else cover_request(25000);
     }
+    hp_tick();
     if (psAt && now_ms() >= psAt) {
       psAt = 0;
       SceUID qf = sceIoOpen(PSQUIT_FLAG, SCE_O_RDONLY, 0), df2 = sceIoOpen(DISABLE_FILE, SCE_O_RDONLY, 0);
@@ -816,7 +1146,9 @@ static int watchdog(SceSize args, void *argp) {
     if (!vx_installed()) { put("app destroyed: VitaXMB not installed, no launch\n"); continue; }
     lastLaunch = now_ms();
     put("app destroyed: launching VitaXMB\n");
+    vx_wait_arm();
     int r = TAI_CONTINUE(int, UriLaunch_ref, 0x20000, VX_URI);
+    if (r < 0) { vx_wait_until = 0; launch_tries = 0; launch_schedule("retry after destroy", 200); }      /* AppMgr can still be busy with the old app */
     char line[40], tmp[12]; int p = 0;
     const char *m = "launch result "; for (int i = 0; m[i]; i++) line[p++] = m[i];
     hex8(tmp, (unsigned)r); for (int i = 0; i < 8; i++) line[p++] = tmp[i];
@@ -829,6 +1161,16 @@ int module_start(SceSize args, const void *argp) {
   (void)args; (void)argp;
   sceIoMkdir(LOGDIR, 0777);
   put("-- NoLiveArea tracer started\n");
+  /* Rescue (15/12): L and R held while the console starts = the plugin does nothing this boot, the stock Vita menu comes up
+   * (no early launch, no black cover, no lock-screen patch). Read a few times: the buttons are sampled once the shell loads us. */
+  { SceCtrlData pd; int held = 0;
+    for (int i = 0; i < 5 && !held; i++) {
+      sceClibMemset(&pd, 0, sizeof(pd));
+      if (sceCtrlPeekBufferPositive(0, &pd, 1) >= 0 && (pd.buttons & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) == (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) held = 1;
+      else sceKernelDelayThread(20 * 1000);
+    }
+    if (held) { put("rescue: L+R held at start, plugin off for this boot\n"); return SCE_KERNEL_START_SUCCESS; } }
+  sceIoRemove(VX_READY);                      /* never take a signal left by an earlier session */
   { SceUID cp = sceIoOpen(PSCONFIRM_RUN, SCE_O_RDONLY, 0);
     if (cp >= 0) { sceIoClose(cp); sceIoRemove(PSCONFIRM_RUN); sceIoRemove(PSCONFIRM_FLAG);
       put("psconfirm.run found: the last confirm-dialog call killed the shell, psconfirm disabled\n"); } }
@@ -852,8 +1194,9 @@ int module_start(SceSize args, const void *argp) {
       /* the last early launch died. A time below 8 s was an experiment: fall back to the proven 8000 ms once; otherwise switch it off */
       char nb[16]; int n = 0; SceUID ef = sceIoOpen(EARLY_FLAG, SCE_O_RDONLY, 0);
       if (ef >= 0) { n = sceIoRead(ef, nb, 15); sceIoClose(ef); }
-      unsigned at = 0; for (int i = 0; i < n && nb[i] >= '0' && nb[i] <= '9'; i++) at = at * 10 + (nb[i] - '0');
-      if (at && at < 8000) {
+      int rel = n > 0 && nb[0] == 'r';
+      unsigned at = 0; for (int i = rel; i < n && nb[i] >= '0' && nb[i] <= '9'; i++) at = at * 10 + (nb[i] - '0');
+      if (rel || (at && at < 8000)) {
         SceUID wf = sceIoOpen(EARLY_FLAG, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
         if (wf >= 0) { sceIoWrite(wf, "8000", 4); sceIoClose(wf); }
         put("early.pending found: an early launch before 8 s died, back to 8000 ms\n");
@@ -865,6 +1208,7 @@ int module_start(SceSize args, const void *argp) {
     if (pf >= 0) { sceIoClose(pf); sceIoRemove(COVER_PENDING); cover_dead = 1;
       put("cover pending found: last run ended covered, covers limited to 8 s this boot\n"); } }
   ev_hook = taiHookFunctionImport(&ev_ref, "SceShell", 0xA6605D6F, 0x15AC8C52, ev_patched);
+  { SceUID hf = sceIoOpen(HOME_FLAG, SCE_O_RDONLY, 0); if (hf >= 0) { sceIoClose(hf); hp_on = 1; hp_hooks(); } }
   HK(Activate, 0x8AF17416, 0x43631508); HK(Deactivate, 0x8AF17416, 0xFFA093D9);
   HK(Destroy, 0x8AF17416, 0x54368A0B);
 #ifdef NLA_DEBUG
@@ -886,16 +1230,33 @@ int module_start(SceSize args, const void *argp) {
 #endif
   fr_install();
   lock_install();
+  { SceUID pp = sceIoOpen(PAINT_PENDING, SCE_O_RDONLY, 0);
+    if (pp >= 0) { sceIoClose(pp); sceIoRemove(PAINT_PENDING); sceIoRemove(PAINT_FLAG); put("paint.pending found: last painted window died, paint mode switched off\n"); } }
+  if (file_exists(PAINT_FLAG)) {
+    ds_h[0] = taiHookFunctionImport(&ds_ref[0], "SceShell", TAI_ANY_LIBRARY, 0xF51523CB, ds0_p);   /* _sceDisplaySetFrameBuf */
+    ds_h[1] = taiHookFunctionImport(&ds_ref[1], "SceShell", TAI_ANY_LIBRARY, 0x7A410B64, ds1_p);   /* sceDisplaySetFrameBuf */
+    ds_h[2] = taiHookFunctionImport(&ds_ref[2], "SceShell", TAI_ANY_LIBRARY, 0x7A8CB78E, ds2_p);   /* _sceDisplaySetFrameBufInternal */
+    say("paint hooks ds0 ", (unsigned)ds_h[0]); say("paint hooks ds1 ", (unsigned)ds_h[1]); say("paint hooks ds2 ", (unsigned)ds_h[2]);
+    sf_h[0] = taiHookFunctionImport(&sf_ref[0], "SceShell", 0x32A0442E, 0x72067C6B, sfB_p);   /* sceSharedFbBegin */
+    sf_h[1] = taiHookFunctionImport(&sf_ref[1], "SceShell", 0x32A0442E, 0xFC5A62B6, sfE_p);   /* sceSharedFbEnd */
+    sf_h[2] = taiHookFunctionImport(&sf_ref[2], "SceShell", 0x32A0442E, 0xF9754AD9, sfUB_p);  /* sceSharedFbUpdateProcessBegin */
+    sf_h[3] = taiHookFunctionImport(&sf_ref[3], "SceShell", 0x32A0442E, 0x565A9AB6, sfUE_p);  /* sceSharedFbUpdateProcessEnd */
+    for (int i = 0; i < 4; i++) say("paint hooks sf ", ((unsigned)i << 28) | ((unsigned)sf_h[i] & 0x0fffffff));
+    paint_mode = ds_h[0] >= 0 || ds_h[1] >= 0 || ds_h[2] >= 0 || (sf_h[0] >= 0 && sf_h[1] >= 0);
+    put(paint_mode ? "mode: paint\n" : "paint: no display import hooked, black cover kept\n");
+  }
   hv_mode = (fr_h >= 0 && file_exists(HIDE_MODE_FLAG));
   put(hv_mode ? "mode: hide the shell picture\n" : "mode: black screen cover (display off)\n");
   /* cgd_install() is deferred to the watchdog thread (after the shell is ready): the shell loads
    * common_gui_dialog itself, so its imports are not resolved yet while this module starts. */
+  { SceUID jt = sceKernelCreateThread("NoLiveAreaJingle", jingle_thread, 0x10000100, 0x4000, 0, 0, NULL); if (jt >= 0) sceKernelStartThread(jt, 0, NULL); }
   SceUID th = sceKernelCreateThread("NoLiveAreaWD", watchdog, 0x10000100, 0x4000, 0, 0, NULL);
   if (th >= 0) sceKernelStartThread(th, 0, NULL);
   put(th >= 0 ? "watchdog started\n" : "watchdog FAILED\n");
   return SCE_KERNEL_START_SUCCESS;
 }
 int module_stop(SceSize args, const void *argp) {
+  if (hp_on) hp_unhook();
   (void)args; (void)argp;
   if (ev_hook >= 0) taiHookRelease(ev_hook, ev_ref);
   lock_release();
