@@ -1,0 +1,2 @@
+const http=require('http'),fs=require('fs'),path=require('path');const root=process.argv[2];
+http.createServer((q,r)=>{const f=path.join(root,path.basename(decodeURIComponent(q.url.split('?')[0]))||'vagues.html');fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end()}r.writeHead(200,{'Content-Type':f.endsWith('.html')?'text/html; charset=utf-8':f.endsWith('.png')?'image/png':'application/octet-stream'});r.end(d)})}).listen(8765,'127.0.0.1');

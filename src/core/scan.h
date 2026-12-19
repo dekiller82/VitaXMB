@@ -1,12 +1,49 @@
 #pragma once
 
+/* 15/12: each app's param.sfo was opened twice on every start (about 40 files on the memory card, 0.6 s) and LiveArea's database was opened
+ * whenever its stamp moved, which every game launch does. The result is now kept per folder in apps.cache, keyed by the folder's own date:
+ * a folder that is the same as last time is not read at all. */
+#define APPS_CACHE CONFIG_DIR "/apps.cache"
+#define APPS_CMAX 128
+typedef struct { char dir[16]; char key[24]; char title[64]; char tid[16]; } AppC;
+static AppC *apps_c;
+static int apps_cn;
+static void apps_cache_load(void)
+{
+	if (!apps_c) apps_c = calloc(APPS_CMAX, sizeof(AppC));
+	apps_cn = 0;
+	if (!apps_c) return;
+	FILE *f = fopen(APPS_CACHE, "rb");
+	if (!f) return;
+	char line[160];
+	if (!fgets(line, sizeof(line), f) || strncmp(line, "VXAPPS1", 7)) { fclose(f); return; }
+	while (apps_cn < APPS_CMAX && fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		char *f1 = line, *f2 = strchr(f1, '\t'); if (!f2) continue; *f2++ = 0;
+		char *f3 = strchr(f2, '\t'); if (!f3) continue; *f3++ = 0;
+		char *f4 = strchr(f3, '\t'); if (!f4) continue; *f4++ = 0;
+		AppC *c = &apps_c[apps_cn++];
+		snprintf(c->dir, sizeof(c->dir), "%s", f1); snprintf(c->key, sizeof(c->key), "%s", f2);
+		snprintf(c->title, sizeof(c->title), "%s", f3); snprintf(c->tid, sizeof(c->tid), "%s", f4);
+	}
+	fclose(f);
+}
+static void app_key(char *out, size_t n, const SceDateTime *d)
+{
+	snprintf(out, n, "%04u%02u%02u%02u%02u%02u%06u", d->year, d->month, d->day, d->hour, d->minute, d->second, (unsigned)d->microsecond);
+}
+
 static void scan_apps(void)
 {
 	clear_menu(M_MEMCARD);
 	Menu *mn = &menus[M_MEMCARD];
 	if (!all_apps) all_apps = (Item *)calloc(GAME_MAX, sizeof(Item));
 	appdb_begin();                                   /* a fresh copy of LiveArea's database for this scan, if a title needs it */
+	TL("  scan_apps: start (appdb_begin)");
 
+	apps_cache_load();
+	static AppC nw[APPS_CMAX];
+	int nwn = 0, changed = 0;
 	SceUID dfd = sceIoDopen("ux0:app");
 	if (dfd >= 0) {
 		SceIoDirent ent;
@@ -14,9 +51,15 @@ static void scan_apps(void)
 		while (sceIoDread(dfd, &ent) > 0) {
 			if (strcmp(ent.d_name, OWN_TITLEID) != 0 && strlen(ent.d_name) < 16 &&
 			    SCE_S_ISDIR(ent.d_stat.st_mode)) {
-				char path[128], title[64] = "", tid[16] = "";
+				char path[128], title[64] = "", tid[16] = "", key[24];
+				app_key(key, sizeof(key), &ent.d_stat.st_mtime);
+				int have = 0;
+				for (int ci = 0; ci < apps_cn; ci++)
+					if (!strcmp(apps_c[ci].dir, ent.d_name) && !strcmp(apps_c[ci].key, key)) {
+						snprintf(title, sizeof(title), "%s", apps_c[ci].title); snprintf(tid, sizeof(tid), "%s", apps_c[ci].tid); have = 1; break;
+					}
 				snprintf(path, sizeof(path), "ux0:app/%s/sce_sys/param.sfo", ent.d_name);
-				if (sfo_get_string(path, "TITLE", title, sizeof(title))) {
+				if (!have && sfo_get_string(path, "TITLE", title, sizeof(title))) {
 					/* the bubbles Adrenaline's tools make for PSP and PS1 games keep one letter in param.sfo; LiveArea's own database has the name */
 					if (strlen(title) <= 1 || !strncmp(ent.d_name, "PSPEMU", 6)) {
 						char real[64];
@@ -25,6 +68,14 @@ static void scan_apps(void)
 					clean_title(title);
 					if (!sfo_get_string(path, "TITLE_ID", tid, sizeof(tid)))
 						snprintf(tid, sizeof(tid), "%s", ent.d_name);
+					have = 1; changed = 1;
+				}
+				if (have && nwn < APPS_CMAX && !strchr(title, '\t')) {
+					AppC *c = &nw[nwn++];
+					snprintf(c->dir, sizeof(c->dir), "%s", ent.d_name); snprintf(c->key, sizeof(c->key), "%s", key);
+					snprintf(c->title, sizeof(c->title), "%s", title); snprintf(c->tid, sizeof(c->tid), "%s", tid);
+				}
+				if (have) {
 					Item *it = add_item(M_MEMCARD, KIND_APP, title, tid, ent.d_name, tex_game_s);
 					if (it) {
 						/* LiveArea's plain copy lives in ur0:appmeta; the files under ux0:app
@@ -43,19 +94,35 @@ static void scan_apps(void)
 			memset(&ent, 0, sizeof(ent));
 		}
 		sceIoDclose(dfd);
+		if (changed || nwn != apps_cn) {                    /* an app came, went or changed: the cache is written again */
+			FILE *cf = fopen(APPS_CACHE ".tmp", "wb");
+			if (cf) {
+				fprintf(cf, "VXAPPS1\n");
+				for (int i = 0; i < nwn; i++) fprintf(cf, "%s\t%s\t%s\t%s\n", nw[i].dir, nw[i].key, nw[i].title, nw[i].tid);
+				fclose(cf);
+				sceIoRemove(APPS_CACHE); sceIoRename(APPS_CACHE ".tmp", APPS_CACHE);
+			}
+		}
 	}
+	TL(appdb_state ? "  scan_apps: ux0:app dir+sfo done (appdb used)" : "  scan_apps: ux0:app dir+sfo done (appdb not used)");
 	scan_psp_games();                                 /* the games of Adrenaline's folders, with or without a bubble */
+	TL("  scan_apps: scan_psp_games");
 	scan_psm_games();                                 /* PlayStation Mobile games: ux0:psm, with a bubble in ur0:appmeta */
+	TL("  scan_apps: scan_psm_games");
 	qsort(mn->items, mn->count, sizeof(Item), item_cmp);
 	n_all = mn->count;
 	if (all_apps) memcpy(all_apps, mn->items, n_all * sizeof(Item));
 	else n_all = 0;
+	TL("  scan_apps: sorted");
 	retro_scan();                                     /* the ROMs of RetroArch's playlists and RetroFlow's folders wait as records; the placed ones become apps */
+	TL("  scan_apps: retro_scan");
 	retro_add_placed();
 	psp_place_new();                                  /* PSP / PS1 games seen for the first time go where the others are */
 	renames_apply();                                  /* the names the user gave */
 	if (all_apps) qsort(all_apps, n_all, sizeof(Item), item_cmp);
+	TL("  scan_apps: renames+placed");
 	rebuild_game_lists();
+	TL("  scan_apps: rebuild_game_lists");
 }
 
 static void scan_saves(void)

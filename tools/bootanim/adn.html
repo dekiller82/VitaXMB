@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Animation de démarrage - ADN</title>
+<style>body{margin:0;background:#111;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;color:#ccc}
+canvas{width:min(96vw,960px);aspect-ratio:960/544;border-radius:14px;box-shadow:0 0 30px #000}
+button{margin-top:14px;font-size:18px;padding:10px 22px;border-radius:10px;border:0;background:#c41616;color:#fff;cursor:pointer}</style></head>
+<body><canvas id="c" width="960" height="544"></canvas><button id="b">Rejouer</button>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d'),W=960,H=544,LOOP=19;
+let t0=performance.now();
+const bg=new Image();bg.src='end-frame.png';const menu=new Image();menu.src='menu.png';
+document.getElementById('b').onclick=()=>t0=performance.now();
+const cl=v=>v<0?0:v>1?1:v, ease=v=>1-Math.pow(1-cl(v),3), smooth=v=>{v=cl(v);return v*v*(3-2*v)}, lerp=(a,b,k)=>a+(b-a)*k;
+// the XMB's own lines, measured on the Vita's picture of the menu background (every 60 px)
+const P=[
+ [177,184,190,197,203,208,213,218,221,223,221,216,209,201,196,191,186],
+ [245,235,225,214,203,196,190,187,188,193,199,212,221,233,244,253,262],
+ [338,339,342,346,352,358,366,374,382,389,396,400,404,404,402,398,394],
+ [427,428,428,429,430,430,430,431,432,432,432,432,432,432,432,432,432]];
+const py=(k,px)=>{const f=cl(px/960)*16,i=Math.min(15,Math.floor(f)),u=f-i,R=P[k],p0=R[Math.max(0,i-1)],p1=R[i],p2=R[i+1],p3=R[Math.min(16,i+2)];return 0.5*((2*p1)+(-p0+p2)*u+(2*p0-5*p1+4*p2-p3)*u*u+(-p0+3*p1-3*p2+p3)*u*u*u);};
+function sky(a){
+  if(a<=0)return;x.globalAlpha=a;
+  const g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,'#9c1010');g.addColorStop(.5,'#cf1a12');g.addColorStop(1,'#ea4a1a');
+  x.fillStyle=g;x.fillRect(0,0,W,H);x.globalAlpha=1;
+}
+// the double helix in 3D: the camera turns around it, each strand is a cord of fine threads twisting around its own axis,
+// and the base pairs are little electric arcs that flicker between the two strands
+const CY=(px,t)=>H*0.5+Math.sin(px/320+t*0.45)*34;
+const FOC=700;
+const hash=(a,b)=>{const v=Math.sin(a*127.1+b*311.7)*43758.5453;return v-Math.floor(v);};
+// the light is carried by the wires: the sky lights up behind each strand as it travels (dimly), then, where they meet,
+// a halo opens and spreads until the whole sky is lit. Done with a black veil in which the light is cut out.
+const MK=document.createElement('canvas');MK.width=W;MK.height=H;const mx=MK.getContext('2d');
+function blob(cx,cy,rx,ry,a){const g=mx.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'rgba(0,0,0,'+a+')');g.addColorStop(0.55,'rgba(0,0,0,'+(a*0.6)+')');g.addColorStop(1,'rgba(0,0,0,0)');
+  mx.save();mx.translate(cx,cy);mx.scale(rx,ry);mx.fillStyle=g;mx.fillRect(-1,-1,2,2);mx.restore();}
+const TC=5.0, OPEN=1.5;
+function span(s,t,grow){const g=smooth((t-TC)/2.6)*(W/2+20);return [W/2-g,W/2+g];}                                  // the meeting, and how long the light takes to cover the screen
+function bez(u){u=cl(u);let lo=0,hi=1;for(let i=0;i<18;i++){const m=(lo+hi)/2,X=3*m*(1-m)*(1-m)*0.2+3*m*m*(1-m)*0.2+m*m*m;if(X<u)lo=m;else hi=m;}const m=(lo+hi)/2;return 3*m*(1-m)*(1-m)*0.7+3*m*m*(1-m)*1+m*m*m;}  // cubic-bezier(0.2,0.7,0.2,1), as the Rohaneo curtain
+const RMAX=Math.hypot(W/2,H/2)+60;
+function sq(t){return 0.14+0.86*smooth((t-TC-0.45)/1.3);}   // the light first runs along the helix (a flat band), then opens up and down
+function frontR(t){return bez((t-TC)/OPEN)*RMAX;}
+function lightVeil(t,grow){
+  const u=cl((t-TC+0.1)/7.5);
+  const k=u*u*u*(u*(6*u-15)+10);                          // smootherstep: no visible start, no visible end
+  mx.globalCompositeOperation='source-over';mx.clearRect(0,0,W,H);
+  mx.fillStyle='rgba(0,0,0,'+(1-k)+')';mx.fillRect(0,0,W,H);
+  return MK;
+}
+function rim(t){}
+// before the bang: two free lights wander in from each side, pulled towards each other; the pull bends their path more and more
+// real gravity: two meteors launched a little wildly, pulled by a force in 1/r^2 that grows as they close in.
+// Simulated once; time is then rescaled so the impact falls exactly at TC, and moved so it happens at the helix's centre.
+function wander(s,tau){
+  const u=cl(tau/TC), e=0.12*u+0.88*Math.pow(u,2.6);                  // slow, then sucked in
+  const side=s?1:-1, xx=W/2+side*(W/2+60)*(1-e);
+  const free=Math.pow(1-u,0.9);                                        // the closer they get, the less they roam
+  const yy=CY(W/2,TC)+free*(Math.sin(tau*2.6+1.2+s*2.6)*120+Math.sin(tau*5.3+s*4.1)*30+Math.cos(tau*1.4+s*1.7)*55);
+  return [xx,yy];
+}
+function heads(t,grow){
+  const bang=t-TC;
+  for(const s of [0,1]){
+    const fade=1-smooth(bang/0.35); if(fade<=0)continue;
+    const t1=Math.min(t,TC), t0=Math.max(0,t1-2.2);
+    let pv=null;
+    for(let tau=t0;tau<=t1+1e-6;tau+=0.02){
+      const p=wander(s,tau), k=(tau-t0)/Math.max(0.01,t1-t0);
+      if(pv){x.beginPath();x.moveTo(pv[0],pv[1]);x.lineTo(p[0],p[1]);x.lineCap='round';
+        x.strokeStyle='rgba(255,225,215,'+(0.06*k*fade)+')';x.lineWidth=26*k+4;x.stroke();x.strokeStyle='rgba(255,225,215,'+(0.10*k*fade)+')';x.lineWidth=10*k+2;x.stroke();
+        x.strokeStyle='rgba(255,248,242,'+(0.6*k*k*fade)+')';x.lineWidth=1.4;x.stroke();}
+      pv=p;
+    }
+    if(bang<0){const [hx,hy]=wander(s,t);const g=x.createRadialGradient(hx,hy,0,hx,hy,55);
+      g.addColorStop(0,'rgba(255,250,240,0.95)');g.addColorStop(0.12,'rgba(255,205,180,0.5)');g.addColorStop(0.45,'rgba(255,120,90,0.12)');g.addColorStop(1,'rgba(255,60,40,0)');
+      x.fillStyle=g;x.fillRect(hx-55,hy-55,110,110);}
+  }
+  const f=bang;
+  if(f>-0.05&&f<3){const cx=W/2,cy=CY(W/2,TC);
+    const fl=f<0?0:Math.exp(-f*5)*0.9+0.1*Math.exp(-f*1.2);
+    if(fl>0.01){const g=x.createRadialGradient(cx,cy,0,cx,cy,300+500*cl(f/2));g.addColorStop(0,'rgba(255,255,255,'+(fl*0.8)+')');g.addColorStop(0.2,'rgba(255,235,225,'+(fl*0.35)+')');g.addColorStop(1,'rgba(255,120,90,0)');x.fillStyle=g;x.fillRect(0,0,W,H);}
+  }
+}
+function hp(px,t,s,R){                               // a strand's centre at px: screen y offset, depth z, angle
+  const th=px/80+t*1.5+s*Math.PI/2;
+  const Rv=R*(0.72+0.32*Math.sin(px/170-t*0.8+s)+0.14*Math.sin(px/63+t*1.7));
+  const y=Math.sin(th)*Rv, z=Math.cos(th)*Rv;
+  const sc=FOC/(FOC-z);
+  return [y*sc,z,sc];
+}
+function frame(now){
+  const t=((now-t0)/1000)%LOOP;
+  x.fillStyle='#000';x.fillRect(0,0,W,H);
+  const grow=smooth((t-0.1)/3.2);
+  sky(1); rim(t); x.drawImage(lightVeil(t,grow),0,0);   // strand A comes from the left, strand B from the right; they cross in the middle
+  const um=cl((t-TC-3.6)/5.4), m=um*um*um*(um*(6*um-15)+10), D=1-m;
+  const R=96*D;
+  const soft=smooth((t-12.2)/1.8);
+  x.save();x.globalCompositeOperation='lighter';heads(t,grow);
+  // electric base pairs
+  const rungA=1-smooth((m-0.05)/0.3);
+  if(rungA>0){
+    const roll=t*120, off=((-roll)%30+30)%30;            // the bolts are tied to the strands: they travel as the helix turns
+    for(let px=off;px<W;px+=30){
+      const id=Math.round((px+roll)/30);
+      const pr=((id%4)+4)%4, sa=pr, sb=(pr+1)%4, A=span(sa,t,grow), B=span(sb,t,grow);   // the three pairs of strands take turns
+      const lo=Math.max(A[0],B[0]),hi=Math.min(A[1],B[1]); if(px>hi||px<lo)continue;
+      const born=Math.min(hi-px,px-lo), flash=1+2.5*Math.max(0,1-born/60);
+      const a=hp(px,t,sa,R),b=hp(px,t,sb,R),cy=CY(px,t);
+      const face=Math.abs(Math.sin(px/80+t*1.5));      // seen side-on = long and bright, end-on = short
+      const tb=Math.floor(t*10), rnd=i=>hash(id*0.37+i,tb);
+      const fl=0.6+0.4*rnd(99), pw=Math.min(1,rungA*fl*(0.25+0.75*face)*Math.min(flash,1.8));
+      const y0=lerp(cy+a[0],py(sa,px),m), y1=lerp(cy+b[0],py(sb,px),m)   /* the bolt stays tied to its two strands, wherever they go */, n=6, pts=[[px,y0]];
+      for(let i=1;i<n;i++){const u=i/n;pts.push([px+(rnd(i)-0.5)*7*face,y0+(y1-y0)*u]);}
+      pts.push([px,y1]);
+      x.beginPath();x.moveTo(pts[0][0],pts[0][1]);for(const p of pts)x.lineTo(p[0],p[1]);
+      x.lineJoin='round';
+      x.strokeStyle='rgba(255,215,205,'+(0.10*pw)+')';x.lineWidth=5;x.stroke();
+      x.strokeStyle='rgba(255,252,248,'+(0.55*pw)+')';x.lineWidth=0.8;x.stroke();
+    }
+  }
+  // the four cords: strands A and B, then two cords that leave them for the XMB's lower lines
+  const cords=[[0,0],[1,1],[2,2],[3,3]];   // three strands, each lands on one of the XMB lines (the fourth comes with the background)
+  for(const [s,k] of cords){
+    const side=false, vis=1;
+    if(vis<=0)continue;
+    // each strand is one luminous veil (a ribbon of light that twists as it turns, like a Patronus' wisp) with a bright thread along its middle
+    const a0=vis*(1-0.5*smooth((t-14.4)/1.2))*(1-0.78*soft);
+    const sp=span(s,t,grow); if(sp[1]-sp[0]<2)continue; const from=Math.max(-12,sp[0])|0, to=Math.min(W+12,sp[1]);
+    const C=[];
+    for(let px=from-(from%12);px<=to;px+=12){
+      const [hy,hz]=hp(px,t,s,R);
+      const tw=Math.cos(px/55+t*2.1+s*1.3);                   // the veil's own twist: wide when it faces us, a thin edge when it turns
+      const hw=(side?7:13)*D*(0.25+0.75*Math.abs(tw))+(1+2*soft)*0.5;
+      const y=lerp(CY(px,t)+hy,py(k,px),m);
+      C.push([px,y,hw,cl((hz/(R||1)+1)/2),Math.abs(tw)]);
+    }
+    for(let i=1;i<C.length;i++){
+      const [x0,y0,w0,d0,f0]=C[i-1],[x1,y1,w1,d1,f1]=C[i];
+      const dk=(d0+d1)/2, lit=D*(0.2+1.0*dk)+(1-D)*0.55, face=(f0+f1)/2;
+      const gy=x.createLinearGradient(0,Math.min(y0,y1)-Math.max(w0,w1),0,Math.max(y0,y1)+Math.max(w0,w1));
+      const va=a0*lit*(0.10+0.16*face)*D;
+      gy.addColorStop(0,'rgba(255,230,222,0)');gy.addColorStop(0.5,'rgba(255,236,228,'+va+')');gy.addColorStop(1,'rgba(255,230,222,0)');
+      x.fillStyle=gy;x.beginPath();x.moveTo(x0,y0-w0);x.lineTo(x1,y1-w1);x.lineTo(x1+0.5,y1+w1);x.lineTo(x0-0.5,y0+w0);x.closePath();x.fill();
+      x.beginPath();x.moveTo(x0,y0);x.lineTo(x1,y1);
+      x.strokeStyle='rgba(255,246,240,'+(a0*lit*0.55/(1+1.5*soft))+')';x.lineWidth=(1+3*soft)*(D*(0.7+0.8*dk)+(1-D));x.stroke();
+      if(soft>0.05){x.globalAlpha=0.22*soft;x.lineWidth*=3;x.stroke();x.globalAlpha=1;}
+    }
+  }
+  x.restore();
+  // the real XMB background arrives under the lines, then the icons appear on it
+  const e=smooth((t-14.2)/1.6);if(e>0&&bg.complete){x.globalAlpha=e;x.drawImage(bg,0,0,W,H);x.globalAlpha=1;}
+  const mi=ease((t-16.6)/0.45);if(mi>0&&menu.complete){x.globalAlpha=mi;x.drawImage(menu,0,0,W,H);x.globalAlpha=1;}
+  if(!window.NOLABEL){x.fillStyle='rgba(255,255,255,.8)';x.font='16px sans-serif';x.fillText(t.toFixed(1)+' s',W-60,H-16);}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>

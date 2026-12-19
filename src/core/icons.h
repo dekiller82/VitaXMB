@@ -146,6 +146,8 @@ static int icon_thread(SceSize args, void *argp)
 {
 	(void)args; (void)argp;
 	unsigned seen = ~0u;
+	unsigned tl_done = 0, tl_logged = 0;      /* start-up timing: icons loaded so far / count at the last log line */
+	char tl_msg[48];
 	while (loader_run) {
 		if (loader_pause) { sceKernelDelayThread(2000); continue; }
 		if (seen == icon_req_gen) { sceKernelDelayThread(3000); continue; }          /* nothing was asked for since the last scan found nothing */
@@ -161,13 +163,17 @@ static int icon_thread(SceSize args, void *argp)
 				if (d < bestd) { bestd = d; best = it; }
 			}
 		}
-		if (!best) { seen = gen; sceKernelDelayThread(3000); continue; }
+		if (!best) {
+			if (tl_done != tl_logged && sceKernelGetProcessTimeWide() < 60000000ull) { tl_logged = tl_done; snprintf(tl_msg, sizeof(tl_msg), "icon loader idle: %u icons loaded", tl_done); TL(tl_msg); }
+			seen = gen; sceKernelDelayThread(3000); continue;
+		}
 		loader_busy = 1;
 		best->load_state = 2;
 		load_item_art(best);
 		__sync_synchronize();
 		best->load_state = 3;
 		loader_busy = 0;
+		if (++tl_done == 1) TL("first icon loaded");
 	}
 	return 0;
 }

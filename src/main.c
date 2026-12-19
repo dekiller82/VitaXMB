@@ -35,6 +35,7 @@
 #include "core/appinfo.h"
 #include "core/artwork.h"
 #include "core/folders.h"
+#include "core/prefetch.h"
 #include "core/lastplayed.h"
 #include "core/appdb.h"
 #include "core/trophy.h"
@@ -46,6 +47,7 @@
 #include "core/sortwiz.h"
 #include "core/scan.h"
 #include "core/nolivearea.h"
+#include "core/snap.h"
 #include "core/settings.h"
 #include "core/updater.h"
 #include "core/uninstall.h"
@@ -83,49 +85,167 @@
 #include "ui/ime.h"
 
 /* frame-section timing for the debug build's slow-frame trace; nothing in a release build */
-#ifdef VITAXMB_DEBUG
-#define PNOW() sceKernelGetProcessTimeWide()
-#else
-#define PNOW() ((uint64_t)0)
-#endif
+#define PNOW() sceKernelGetProcessTimeWide()      /* always on (15/12): a frame over 150 ms logs where its time went */
+static uint64_t pm_us, col_us;                              /* this frame's pm_tick time */
+
+/* What the first screen does not show is read after the first frame, one job per frame, on the main thread (the lists are only ever touched there):
+ * the saved data, then the music and the videos. A menu is empty for those few frames, long before anyone can open it. */
+static int late_stage;
+/* The game boot movie (file read, decoder, picture) is opened on a helper thread a couple of seconds after the first frame, so that pressing Start Game
+ * does not open it then (that was a visible stall at the very moment of the press). */
+static SceUID gb_pre_th = -1;
+static int gb_pre_thread(SceSize args, void *argp) { (void)args; (void)argp; uint64_t t = sceKernelGetProcessTimeWide(); gb_open(); xlog("gbpre: launch movie pre-opened in %u ms (ok %d)\n", (unsigned)((sceKernelGetProcessTimeWide() - t) / 1000), gb_ok); return 0; }
+static void gb_pre_wait(void)
+{
+	if (gb_pre_th < 0) return;
+	sceKernelWaitThreadEnd(gb_pre_th, NULL, NULL);
+	sceKernelDeleteThread(gb_pre_th);
+	gb_pre_th = -1;
+}
+static void late_scan_tick(void)
+{
+	if (late_stage == 0) { late_stage = 1; return; }
+	if (late_stage == 1) {
+		late_stage = 2;
+		scan_saves(); update_game_counts();
+		menus[M_SAVES].pos = (float)menus[M_SAVES].sel;
+	} else if (late_stage == 3) {
+		late_stage = 4;
+		snap_release();                                   /* the return picture is long gone from the screen */
+		rescan_media();                                   /* scan_videos and scan_music_wrapper */
+	} else if (late_stage < 3) late_stage++;
+}
+
+/* what start-up does once the settings and the theme are known and before the first frame; see the overlap with the opening animation in main() */
+static void startup_rest(void)
+{
+	nla_on = nla_enabled();
+	TL("nla_enabled");
+	if (nla_on && nla_bundled()) { nla_refresh(); nla_keep_alone(); }   /* a VitaXMB update brings a new plugin file: copy it over, a restart follows */
+	TL("nla bundled/refresh check");
+	psp_autorun_restore();                                 /* Adrenaline's Autorun, switched on to start a PSP game, goes back */
+	TL("psp_autorun_restore");
+	build_menus();
+	TL("build_menus");
+	for (int mi = 0; mi < M_COUNT; mi++)
+		for (int ji = 0; ji < menus[mi].count; ji++)
+			if (menus[mi].items[ji].stock) glow_for(menus[mi].items[ji].stock);
+	TL("glow_for loop");
+	/* the status pictures are read from their RCO on first use (79 ms on the device): do it before the first frame */
+	res_fg("tex_mute"); res_fg("tex_mute_shadow"); res_fg("tex_busy"); res_fg("tex_busy_shadow");
+	res_hires("battery"); res_hires("battery_shadow"); res_hires("mute"); res_hires("mute_shadow"); res_hires("busy"); res_hires("busy_shadow");
+	pre_release_start();
+	TL("res_fg/res_hires status pictures");
+}
+static int startup_rest_thread(SceSize args, void *argp) { (void)args; (void)argp; startup_rest(); return 0; }
+
+/* Cold start (15/12): the opening animation needs neither the icons nor the menus, so it starts as soon as the theme is known. The icons are
+ * turned into textures (main thread only) on the first animation frame after their decoding threads are done, and only then does the helper
+ * thread start the rest (build_menus uses the icons). */
+static int icons_loaded;
+static SceUID rest_th = -1;
+static void icons_now(void) { if (icons_loaded) return; pre_join(&pre_th_b); load_icons(); icons_loaded = 1; TL("load_icons"); }
+static void rest_start(void)
+{
+	nla_write(CONFIG_DIR "/bootpar.run", "1", 1);
+	rest_th = sceKernelCreateThread("xmb_rest", startup_rest_thread, 0x10000110, 0x40000, 0, 0, NULL);
+	if (rest_th >= 0 && sceKernelStartThread(rest_th, 0, NULL) < 0) { sceKernelDeleteThread(rest_th); rest_th = -1; }
+	if (rest_th < 0) sceIoRemove(CONFIG_DIR "/bootpar.run");
+	TL("rest thread started (during the animation)");
+}
+static int rest_tried;
+static void boot_tick_fn(void)
+{
+	if (rest_tried || pre_b_left > 0) return;
+	icons_now();
+	rest_tried = 1;
+	rest_start();
+}
 
 int main(void)
 {
+	clocks_boost();
+	const int cold = console_first_run();                     /* the console was just switched on: the opening jingle and animation play; any other start lands straight in the menu */
+	if (!cold) snap_early();                                  /* the menu's picture from the last game start goes on the screen at once */
+	TL("---- main() entry (= time before main)");
+	pre_start();                                              /* the files of the first screen are read and decoded on helper threads from now on */
 	vita2d_init();
+	snap_show();                                              /* (in case the graphics start-up touched the display) */
+	TL("vita2d_init");
 #ifdef VITAXMB_DEBUG
 	{ SceIoStat pst; prof_mode = sceIoGetstat(CONFIG_DIR "/prof", &pst) >= 0; }      /* measuring: no helper thread, no file access until frame 3900 */
 	if (prof_mode) remote_poll(); else
 	{ SceUID dbt = sceKernelCreateThread("xmb_dbg", dbg_thread, 0x10000110, 0x10000, 0, 0, NULL); if (dbt >= 0) sceKernelStartThread(dbt, 0, NULL); }
 #endif
+#ifndef VITAXMB_DEBUG
+	{   /* remote screenshot (15/12, testing over Wi-Fi): ux0:data/VitaXMB/shot.req, checked twice a second by a thread; the frame loop saves
+	     * the next frame as ux0:data/VitaXMB/<name in the file, else "shot">.png. Nothing else of the debug remote is in a normal build. */
+		SceUID sth = sceKernelCreateThread("xmb_shotreq", shot_req_thread, 0x10000110, 0x2000, 0, 0, NULL);
+		if (sth >= 0 && sceKernelStartThread(sth, 0, NULL) < 0) sceKernelDeleteThread(sth);
+	}
+#endif
 	sceShellUtilInitEvents(0);
 	sceShellUtilLock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);        /* the PS button does nothing here, like the XMB: it no longer drops to LiveArea (a long press still opens the quick menu; the lock ends with the process) */
 	wave_set_model(NULL, 0);
 	vita2d_set_clear_color(RGBA8(0, 0, 0, 255));
+	TL("shell/wave init");
 	text_init("app0:assets/font.otf");
+	TL("text_init");
 	pt_font = pt_stock_font = stock_clock_font();            /* the PSP's own font for all Latin text */
-	load_icons();
-	sound_load_all();
+	TL("stock_clock_font");
+	if (!cold) icons_now();                                   /* a cold start may load them during the opening animation (below) */
+	pre_wait_sounds(cold);
+	TL("sound_load_all");
 	sys_poll_once();                                          /* the first frame has real values; a thread keeps them current */
 	{ SceUID sth = sceKernelCreateThread("xmb_sys", sys_thread, 0x10000110, 0x10000, 0, 0, NULL); if (sth >= 0) sceKernelStartThread(sth, 0, NULL); }
 	SceUID athread = sceKernelCreateThread("xmb_audio", audio_thread, 0x10000100, 0x10000, 0, 0, NULL);
 	if (athread >= 0) sceKernelStartThread(athread, 0, NULL);
+	TL("sys_poll_once + sys/audio threads");
 
 	menus_init();
+	TL("menus_init");
 	ensure_dirs();
 	config_load();
+	TL("ensure_dirs + config_load");
 	lang_apply();
+	TL("lang_apply");
 	pt_init();
-	nla_on = nla_enabled();
-	if (nla_on && nla_bundled()) { nla_refresh(); nla_keep_alone(); }   /* a VitaXMB update brings a new plugin file: copy it over, a restart follows */
-	psp_autorun_restore();                                 /* Adrenaline's Autorun, switched on to start a PSP game, goes back */
-	build_menus();
-	for (int mi = 0; mi < M_COUNT; mi++)
-		for (int ji = 0; ji < menus[mi].count; ji++)
-			if (menus[mi].items[ji].stock) glow_for(menus[mi].items[ji].stock);
-	/* the status pictures are read from their RCO on first use (79 ms on the device): do it before the first frame */
-	res_fg("tex_mute"); res_fg("tex_mute_shadow"); res_fg("tex_busy"); res_fg("tex_busy_shadow");
-	res_hires("battery"); res_hires("battery_shadow"); res_hires("mute"); res_hires("mute_shadow"); res_hires("busy"); res_hires("busy_shadow");
-	sound_play(SND_OPENING);
+	TL("pt_init");
+	/* On the console's first start the opening animation plays while the rest is loaded by a helper thread (the animation is what the user waits
+	 * for anyway); the thread is the only one that touches the menus and the pictures until it is joined. A marker file guards against a crash in
+	 * that overlap: if the last start died with it present, the overlap stays off (delete ux0:data/VitaXMB/bootpar.off to try again). */
+	int early_boot = 0;
+	{
+		SceIoStat bst;
+		FILE *nb = fopen(CONFIG_DIR "/noboot", "rb");      /* an empty file called noboot turns the start-up animation off */
+		if (nb) fclose(nb);
+		if (sceIoGetstat(CONFIG_DIR "/bootpar.run", &bst) >= 0) { nla_write(CONFIG_DIR "/bootpar.off", "1", 1); sceIoRemove(CONFIG_DIR "/bootpar.run"); }
+		early_boot = !nb && startup_anim && cold && sceIoGetstat(CONFIG_DIR "/bootpar.off", &bst) < 0;
+	}
+	int adn_wait = 0;
+	if (cold && !early_boot) { SceIoStat ast; if (sceIoGetstat("ux0:data/kfreeze/adn", &ast) >= 0) { boot_played = 1; adn_wait = sceIoGetstat("ux0:data/kfreeze/pending", &ast) >= 0; xlog("adn: boot animation on screen, wave waits %d\n", adn_wait); } }   /* 18/12: kfreeze played the boot animation, which ends on this very background: no fade from black */
+	if (early_boot) boot_tick = boot_tick_fn;               /* icons and the rest start from inside the animation */
+	else { icons_now(); startup_rest(); rest_tried = 1; }
+	if (cold && !adn_wait) sound_play(SND_OPENING);         /* the jingle starts with the animation (after the kfreeze boot animation: when the menu shows, below) */
+	TL("sound_play opening");
+	if (early_boot) {
+		SceDateTime bdt;
+		sceRtcGetCurrentClockLocalTime(&bdt);
+		boot_month = theme ? theme - 1 : (bdt.month >= 1 && bdt.month <= 12 ? bdt.month - 1 : 0);
+		Palette bp = get_palette(boot_month);
+		boot_play(boot_month == MONTH_CUSTOM ? calendar_month() : boot_month, boot_backdrop, bp.wave_top, NULL);
+		boot_tick = NULL;
+		TL("opening animation done");
+		rest_tried = 1;
+		icons_now();
+		if (rest_th < 0) startup_rest();                       /* skipped early, the animation could not play, or no helper thread: done here */
+	}
+	if (rest_th >= 0) {
+		sceKernelWaitThreadEnd(rest_th, NULL, NULL);
+		sceKernelDeleteThread(rest_th);
+		sceIoRemove(CONFIG_DIR "/bootpar.run");
+		TL("start-up work joined");
+	}
 
 	int cat = CAT_GAME;
 	int cur = cat;                      /* menu currently shown */
@@ -147,14 +267,42 @@ int main(void)
 	int hold_frames = 0;
 	unsigned int hold_btn = 0;
 
-	float t = 0.0f;
+	float t = boot_hand_abs ? (float)(sceKernelGetProcessTimeWide() - boot_hand_abs) / 1.0e6f : 0.0f;       /* after the opening animation the wave carries on in real time from where it began it */
 	float folder_t = 0.0f;              /* 1 inside a game folder (wide icons) */
 	float sub_t = 0.0f;                 /* 1 inside a Settings-style sub list */
-	float startup_t = startup_anim ? 0.0f : 1.0f;
+
+	if (snap_pos_ok) {                  /* back from a game: the cursor is where it was (the picture shown meanwhile is of that state) */
+		cat_refresh_hidden(snap_h.cat);
+		if (cat_hidden[snap_h.cat]) cat_refresh_hidden(-1);
+		else {
+			cat = snap_h.cat; cat_now = cat; cur = cat; cat_pos = (float)cat_slot(cat);
+			if (menus[cat].count) menus[cat].sel = snap_h.sel_cat < menus[cat].count ? snap_h.sel_cat : menus[cat].count - 1;
+			menus[cat].pos = (float)menus[cat].sel;
+			if (snap_h.depth == 1) {
+				int cm = snap_h.cur, fok = 0;
+				if (cm == M_MEMCARD) fok = 1;
+				else if (cm == M_FOLDER && snap_h.open_folder >= 0 && snap_h.open_folder < MAX_FOLDERS && folder_name[snap_h.open_folder][0]) {
+					open_folder = snap_h.open_folder; open_col = folder_col[open_folder];
+					menus[M_FOLDER].sel = 0; fill_folder_menu(open_folder); fok = 1;
+				} else if (cm == M_VCOL && snap_h.open_vcol >= 0) {
+					open_vcol = snap_h.open_vcol; open_col = open_vcol;
+					menus[M_VCOL].sel = 0; fill_vcol_menu(open_vcol); fok = 1;
+				}
+				if (fok) {
+					stack[0] = cat; depth = 1; cur = cm;
+					if (menus[cur].count) menus[cur].sel = snap_h.sel_cur < menus[cur].count ? snap_h.sel_cur : menus[cur].count - 1;
+					menus[cur].pos = (float)menus[cur].sel;
+					folder_t = 1.0f;
+				}
+			}
+		}
+	}
+	float startup_t = startup_anim && cold ? 0.0f : 1.0f;
 	const Item *launching = NULL;       /* set once Start Game has begun */
 	float launch_fade = 0.0f;
 	float launch_t = 0.0f;
 	int launch_sent = 0;
+	int snap_left = 12;                 /* frames left to take the picture the next return lands on (core/snap.h) */
 	float launch_wait = 0.0f;
 
 	/* overlays */
@@ -183,33 +331,20 @@ int main(void)
 	if (bgthread >= 0) sceKernelStartThread(bgthread, 0, NULL);
 	SceUID decthread = sceKernelCreateThread("xmb_dec", dec_thread, 0x10000110, 0x40000, 0, 0, NULL);
 	if (decthread >= 0) sceKernelStartThread(decthread, 0, NULL);
+	TL("bg/dec threads started");
 	int seen_dec_gen = 0;
 	SceUID musicthread = sceKernelCreateThread("xmb_music", music_thread, 0x10000110, 0x40000, 0, 0, NULL);
 	{ int sr = musicthread >= 0 ? sceKernelStartThread(musicthread, 0, NULL) : -1; trace("music thread create=%08x start=%08x\n", musicthread, sr); }
+	TL("music thread started");
 	vid_init();
+	TL("vid_init");
 	SceUID iconthread = sceKernelCreateThread("xmb_icons", icon_thread, 0x10000110, 0x40000, 0, 0, NULL);
 	if (iconthread >= 0) sceKernelStartThread(iconthread, 0, NULL);
+	TL("icon thread started");
 
-	{
-		FILE *nb = fopen(CONFIG_DIR "/noboot", "rb");      /* an empty file called noboot turns the start-up animation off */
-		if (nb || !startup_anim || !console_first_run()) { if (nb) fclose(nb); }      /* the animation plays once per console start, not every time VitaXMB opens */
-		else {
-			SceDateTime bdt;
-			sceRtcGetCurrentClockLocalTime(&bdt);
-			boot_month = theme ? theme - 1 : (bdt.month >= 1 && bdt.month <= 12 ? bdt.month - 1 : 0);
-			Palette bp = get_palette(boot_month);
-#ifdef VITAXMB_DEBUG
-			FILE *bsf = fopen(CONFIG_DIR "/bootshot", "rb");      /* debug builds: save a boot frame */
-			if (bsf) fclose(bsf);
-#else
-			FILE *bsf = NULL;
-#endif
-			boot_play(boot_month == MONTH_CUSTOM ? calendar_month() : boot_month, boot_backdrop, bp.wave_top, bsf ? save_screenshot : NULL);
-			t = boot_hand_abs ? (float)(sceKernelGetProcessTimeWide() - boot_hand_abs) / 1.0e6f : 0.0f;       /* the wave carries on in real time from where the boot began it */
-		}
-	}
-
+	TL("startup animation block done");
 	upd_read_result();
+	TL("upd_read_result");
 	if (!nla_asked && nla_bundled() && !nla_on) {      /* first start: offer the NoLiveArea plugin once */
 		nla_asked = 1;
 		config_save();
@@ -229,6 +364,7 @@ int main(void)
 		snprintf(dlg_l2, sizeof(dlg_l2), "%s", T(SORT_ASK_TEXT));
 		dlg_action = ACT_SORT_OPEN; dlg_item = NULL; dlg_sel = 0; dlg_open = 1;
 	}
+	TL("dialog checks done, entering frame loop");
 	for (;;) {
 		uint64_t prof_t0 = PNOW();
 		cat_now = cat;
@@ -618,7 +754,7 @@ int main(void)
 			if (it && ((pressed & SCE_CTRL_CROSS) || cycle)) {
 				switch (it->kind) {
 				case KIND_APP:
-					if (pressed & SCE_CTRL_CROSS) { launching = it; sound_play(SND_STARTGAME); }
+					if (pressed & SCE_CTRL_CROSS) { launching = it; sound_late_wait(); sound_play(SND_STARTGAME); }
 					break;
 				case KIND_FOLDER:
 					if ((pressed & SCE_CTRL_CROSS) && depth < MAX_DEPTH && it->submenu >= 0) {
@@ -822,7 +958,7 @@ int main(void)
 			if (act_item) launch_uri(act_item->uri);
 			break;
 		case ACT_START:
-			if (act_item) { launching = act_item; sound_play(SND_STARTGAME); }
+			if (act_item) { launching = act_item; sound_late_wait(); sound_play(SND_STARTGAME); }
 			break;
 		case ACT_INFO:
 			if (act_item) { gameinfo_gather(act_item, opt_menu == M_SAVES); page_open = PAGE_GAMEINFO; }
@@ -1008,7 +1144,9 @@ int main(void)
 			if (pic_alpha < 0.002f) pic_alpha = 0.0f;
 		}
 
+		uint64_t pm_t0 = PNOW();
 		pm_tick(dwell_item, dwell_t, !launching && !opt_open && page_open == PAGE_NONE && !dlg_open && (cur == M_MEMCARD || cur == M_FOLDER || cur == M_VCOL || cur == CAT_GAME || (cur < CAT_COUNT && cur != CAT_SETTINGS)));      /* a PSP game bubble: its film and its sound */
+		pm_us = PNOW() - pm_t0;
 
 		/* ---------------- music upkeep ---------------- */
 		if (music_index >= 0 && mus_ready && mus_eof && mus_w == mus_r) {      /* track finished: next one */
@@ -1022,6 +1160,7 @@ int main(void)
 		const float dt_s = 1.0f / 60.0f;
 		if (upd_handover) {                                         /* an update is ready: start the updater app the way a game is started */
 			upd_handover = 0;
+			clocks_normal();
 			sceKernelDelayThread(10000);
 			int hr = sceAppMgrLaunchAppByUri(0xFFFFF, "psgm:play?titleid=VXMBUPDTR");
 			trace("update: handing over to the updater app (%08x)\n", (unsigned)hr);
@@ -1066,7 +1205,10 @@ int main(void)
 		}
 		in_t  = clampf(in_t  + dt_s / 0.30f, 0.0f, 1.0f);
 		out_t = clampf(out_t + dt_s / 0.22f, 0.0f, 1.0f);
-		t += dt_s;
+		if (adn_wait) {                                    /* 18/12: kfreeze still shows the boot animation (its last picture is the wave at t = 0): the wave waits, so it starts on screen exactly where the animation left it */
+			static float adn_poll; adn_poll += dt_s;
+			if (adn_poll >= 0.05f) { SceIoStat pst; adn_poll = 0; if (sceIoGetstat("ux0:data/kfreeze/pending", &pst) < 0) { adn_wait = 0; sound_play(SND_OPENING); xlog("adn: menu on screen, jingle\n"); } }   /* 18/12: the jingle when the menu appears */
+		} else t += dt_s;
 		startup_t = clampf(startup_t + dt_s / 2.2f, 0.0f, 1.0f);
 		{ ++prof_frame; unsigned frame = prof_frame;
 #ifdef VITAXMB_DEBUG
@@ -1105,13 +1247,14 @@ int main(void)
 		opt_t = lerpf(opt_t, opt_open ? 1.0f : 0.0f, 0.3f);
 		if (opt_t < 0.01f) opt_t = 0.0f; else if (opt_t > 0.99f) opt_t = 1.0f;
 		if (launching) {
-			if (launch_t == 0.0f) gb_open();                                  /* the PSP's game boot movie, if it can be played */
+			if (launch_t == 0.0f) { gb_pre_wait(); gb_open(); }                                  /* the PSP's game boot movie, if it can be played */
 			launch_t += dt_s;
 			if (gb_ok) {                                                      /* its picture follows the jingle's own position */
 				gb_seek_time(sound_playing(SND_STARTGAME) ? sounds[SND_STARTGAME].pos / 48000.0 : launch_t);
 			} else launch_fade = clampf(launch_fade + dt_s / 1.2f, 0.0f, 1.0f);
-			if (!launch_sent && !sound_playing(SND_STARTGAME) && (!gb_ok || gb_finished() || launch_t > 4.0f)) {
-				audio_run = 0;
+			if (!launch_sent && snap_left <= 0 && (launch_t > 0.0f)) {      /* 15/12: the game is asked for at once (the frame the return picture is taken from is the only wait) */
+				/* audio_run = 0 is done in launch_request, right after the plugin is told where the jingle is (16/12: a VitaXMB still
+				 * playing sound when the system closes it brings the system's "close VitaXMB?" dialog) */
 				if (gb_ok) gb_report();
 				launch_request(launching);
 				launch_sent = 1;
@@ -1128,7 +1271,7 @@ int main(void)
 		Palette pal = get_palette(month);
 
 		/* ---------------- draw ---------------- */
-		uint64_t dk[10] = { 0 }; dk[0] = PNOW(); gly_us = 0; gly_n = 0; shp_us = 0; shp_n = 0; shp_hb = 0;
+		uint64_t dk[10] = { 0 }; col_us = 0; dk[0] = PNOW(); gly_us = 0; gly_n = 0; shp_us = 0; shp_n = 0; shp_hb = 0;
 		flush_free();
 		text_frame_begin();
 		dk[1] = PNOW();
@@ -1252,7 +1395,7 @@ int main(void)
 					cur_x += slide_dir * slide_px * (1.0f - ease_out(in_t));
 					cur_a *= ease_out(in_t);
 				}
-				draw_column(cur, cur_x, cur_a, fmaxf(pic_alpha, pm_pic0_a), sub_t);
+				{ uint64_t c0 = PNOW(); draw_column(cur, cur_x, cur_a, fmaxf(pic_alpha, pm_pic0_a), sub_t); col_us = PNOW() - c0; }
 			}
 		}
 
@@ -1307,15 +1450,16 @@ int main(void)
 			text_flat = 0;
 		}
 
-		status_busy = launching != NULL || upd_state == UPD_DOWNLOADING || upd_state == UPD_INSTALLING;
+		const int snap_hold = launching && snap_left > 0;      /* the frame the return picture is taken from shows the plain menu */
+		status_busy = (launching != NULL && !snap_hold) || upd_state == UPD_DOWNLOADING || upd_state == UPD_INSTALLING;
 #ifdef VITAXMB_DEBUG
 		{ static int fb = -1; if (fb < 0) { SceIoStat fst; fb = sceIoGetstat(CONFIG_DIR "/forcebusy", &fst) >= 0; } if (fb) status_busy = 1; }      /* debug: a file forces the spinner */
 #endif
 		draw_busy(dt_s);                                                  /* the PSP's spinner, bottom right */
 		{ static float notice_s; if (page_open == PAGE_NONE && !launching) draw_update_notice(dt_s, &notice_s); }
 		draw_note(dt_s);
-		if (gb_ok && launching) gb_draw(clampf(launch_t / 0.1f, 0.0f, 1.0f));       /* page_movie fades in over 100 ms */
-		if (launch_fade > 0.0f)
+		if (gb_ok && launching && !snap_hold) gb_draw(clampf(launch_t / 0.1f, 0.0f, 1.0f));       /* page_movie fades in over 100 ms */
+		if (launch_fade > 0.0f && !snap_hold)
 			vita2d_draw_rectangle(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, (int)(255 * launch_fade)));
 		if (startup_t < 0.6f && !boot_played)         /* fade in from black */
 			vita2d_draw_rectangle(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, (int)(255 * (1.0f - ease_out(startup_t / 0.6f)))));
@@ -1324,13 +1468,69 @@ int main(void)
 		vita2d_end_drawing();
 		if (ime_active && !ime_fake) vita2d_common_dialog_update();
 		uint64_t prof_t3 = PNOW();
+		if (launching && snap_left > 0) {
+			snap_left--;
+			if (dlg_t < 0.05f && opt_t < 0.05f && page_t < 0.05f) { snap_save(cat, cur, depth, stack, 1); snap_left = 0; }
+			else if (snap_left == 0) snap_save(cat, cur, depth, stack, 0);      /* an overlay never cleared: the cursor is kept, not the picture */
+		}
 		vita2d_swap_buffers();
+		{   /* frame study (15/12): a frame over 40 ms after start-up is logged with where the cursor is (saw a hitch on the Utilities column) */
+			static uint64_t fs_last; static int fs_n;
+			uint64_t fs_now = sceKernelGetProcessTimeWide();
+			if (fs_last && fs_now > 8000000ull && fs_n < 60 && fs_now - fs_last > 40000ull) {
+				fs_n++;
+				xlog("slow frame %u ms: cat %d cur %d depth %d\n", (unsigned)((fs_now - fs_last) / 1000), cat, cur, depth);
+			}
+			fs_last = fs_now;
+		}
+		{ static int tl_fr = 0; if (tl_fr < 2) { tl_fr++; if (tl_fr == 1) xlog("first frame at %u ms since power-on\n", (unsigned)(sceKernelGetSystemTimeWide() / 1000)); TL(tl_fr == 1 ? "FIRST FRAME presented (total start-up)" : "second frame presented"); if (tl_fr == 2) { tl_flush(); pt_fb_prefetch(); sound_late_start(); }
+			if (tl_fr == 1) vx_ready(); } }
+		{ static uint64_t clk_t0; if (clk_boosted) { uint64_t now = sceKernelGetProcessTimeWide(); if (!clk_t0) clk_t0 = now; else if (now - clk_t0 > 4000000ull) clocks_normal(); } }      /* 4 s after the first frame the clocks go back to normal */
+		late_scan_tick();
+		{ static uint64_t gb_t0; if (!gb_t0) gb_t0 = sceKernelGetProcessTimeWide(); else if (gb_pre_th == -1 && !gb_ok && !launching && sceKernelGetProcessTimeWide() - gb_t0 > 2500000ull) {
+			gb_pre_th = sceKernelCreateThread("xmb_gbpre", gb_pre_thread, 0x10000110, 0x40000, 0, 0, NULL);      /* NOTE 15/12: 0x10000130 is refused here (0x80028023 illegal priority), so this pre-open never runs; 0x10000110 works but is untested with a launch */
+			if (gb_pre_th >= 0) sceKernelStartThread(gb_pre_th, 0, NULL); else gb_pre_th = -2; } }      /* (-2: could not start, never tried again) */
+		{ static int gcf = 0; if (++gcf == 90 || gcf % 3600 == 0) glow_cache_save(); }      /* the glows made this start are kept for the next one */
 		uint64_t prof_t4 = PNOW();
+		if (prof_t4 - prof_t0 > 150000)      /* 15/12: the Utilities hitch, in the release log too */
+			xlog("big frame %u ms: in=%u ico=%u prep=%u (psp=%u) txt=%u wprep=%u clr=%u bg=%u stat=%u cats=%u rest=%u end=%u swap=%u us | glyphs %u us / %d, shaping %u us / %d (%d hb) | col %u us\n", (unsigned)((prof_t4 - prof_t0) / 1000),
+			     (unsigned)(prof_t1 - prof_t0), (unsigned)(prof_t2 - prof_t1), (unsigned)(dk[0] - prof_t2), (unsigned)pm_us, (unsigned)(dk[1] - dk[0]), (unsigned)(dk[2] - dk[1]),
+			     (unsigned)(dk[3] - dk[2]), (unsigned)(dk[4] - dk[3]), (unsigned)(dk[5] - dk[4]), (unsigned)(dk[6] - dk[5]), (unsigned)(dk[7] - dk[6]),
+			     (unsigned)(prof_t3 - dk[7]), (unsigned)(prof_t4 - prof_t3), (unsigned)gly_us, gly_n, (unsigned)shp_us, shp_n, shp_hb, (unsigned)col_us);
 		if (prof_t4 - prof_t0 > 24000)
 			trace("slow %u us @%u: in=%u ico=%u prep=%u txt=%u wprep=%u clr=%u bg=%u stat=%u(pic=%u pic0=%u) cats=%u rest=%u end=%u swap=%u | glyphs %u us / %d, shaping %u us / %d calls (%d harfbuzz)\n", (unsigned)(prof_t4 - prof_t0), prof_frame,
 			      (unsigned)(prof_t1 - prof_t0), (unsigned)(prof_t2 - prof_t1), (unsigned)(dk[0] - prof_t2), (unsigned)(dk[1] - dk[0]), (unsigned)(dk[2] - dk[1]),
 			      (unsigned)(dk[3] - dk[2]), (unsigned)(dk[4] - dk[3]), (unsigned)(dk[5] - dk[4]), (unsigned)(dk[8] - dk[4]), (unsigned)(dk[9] - dk[8]), (unsigned)(dk[6] - dk[5]), (unsigned)(dk[7] - dk[6]),
 			      (unsigned)(prof_t3 - dk[7]), (unsigned)(prof_t4 - prof_t3), (unsigned)gly_us, gly_n, (unsigned)shp_us, shp_n, shp_hb);
+		if (rc_shot[0] && !strcmp(rc_shot, "gameboot")) {      /* 15/12: kfreeze shows the real end picture of the PSP boot movie while a game starts */
+			rc_shot[0] = 0;
+			gb_pre_wait();
+			if (gb_open()) {
+				for (int i = 0; i < 200 && !gb_finished(); i++) gb_seek_time(3.0);
+				if (gb_psv) { vita2d_free_texture(gb_psv); gb_psv = NULL; }   /* the console's own PSP logo (the Vita logo looked odd) */
+				vita2d_start_drawing(); vita2d_clear_screen();
+				gb_draw(1.0f);
+				vita2d_end_drawing(); vita2d_wait_rendering_done(); vita2d_swap_buffers();
+				sceDisplayWaitVblankStart(); sceDisplayWaitVblankStart();
+				save_raw_frame("ux0:data/kfreeze/pic.raw");
+				xlog("gameboot end picture saved for kfreeze (%d pictures)\n", gb_shown + 1);
+				gb_close();                                    /* the next launch starts the movie from its first picture again */
+			}
+		}
+		if (rc_shot[0] && (!strcmp(rc_shot, "bgonly") || !strcmp(rc_shot, "bgnow"))) {   /* bgnow: at the current time, then the whole menu at the next frame (menunow) */
+			int now_ = !strcmp(rc_shot, "bgnow"); float bt_ = now_ ? t : 0.0f;        /* 17/12: the menu's background alone, as it is at t = 0 (start without the intro), for the boot animation's last picture */
+			rc_shot[0] = 0;
+			bg_wave_prepass(bt_);
+			vita2d_start_drawing(); vita2d_clear_screen();
+			bg_alpha = 1.0f; draw_background(bt_, month);
+			vita2d_end_drawing(); vita2d_wait_rendering_done(); vita2d_swap_buffers();
+			sceDisplayWaitVblankStart(); sceDisplayWaitVblankStart();
+			if (now_) { save_screenshot("bgnow"); strcpy(rc_shot, "menunow"); t -= dt_s; }
+			else { save_screenshot("bgonly"); save_raw_frame("ux0:data/VitaXMB/bgonly.raw"); }
+			xlog("background alone saved (t = 0, month %d)\n", month);
+		}
+		{ static int ho_fc = -1; if (ho_fc < 0) { SceIoStat hst; ho_fc = sceIoGetstat(CONFIG_DIR "/hoshot", &hst) >= 0 ? 0 : 99; }   /* 18/12 diagnosis: frames 5 to 14 after a cold start, to catch the dark frame at the hand-over */
+		  if (ho_fc < 99) { ho_fc++; if (ho_fc >= 5 && ho_fc <= 14 && !rc_shot[0]) { snprintf(rc_shot, sizeof(rc_shot), "ho%02d_w%d", ho_fc, adn_wait); sceKernelDelayThread(-50000 + 50000); save_screenshot(rc_shot); rc_shot[0] = 0; } if (ho_fc > 14) ho_fc = 99; } }
 		if (rc_shot[0]) { sceKernelDelayThread(50000); save_screenshot(rc_shot); rc_shot[0] = 0; }
 	}
 
