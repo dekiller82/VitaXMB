@@ -423,7 +423,7 @@ static void vx_learn(unsigned id) { if (!is_vx(id) && nvx < 8) vxids[nvx++] = id
 static volatile int hv_mode;                       /* the flag existed at start */
 static void hv_request(unsigned ms);
 static void hv_release(void);
-/* ---- paint mode (file PAINT_FLAG, 15/12): instead of switching the panel off, the shell keeps the screen and every
+/* ---- paint mode (file PAINT_FLAG 15/12): instead of switching the panel off, the shell keeps the screen and every
  * frame it posts during the cover is filled with one colour before it is shown, and for PAINT_TAIL ms after the cover ends
  * (the system's launch picture plays a moment after a game activates). User mode only: hooks on the shell's display imports.
  * PAINT_PENDING exists during a painted window; found at start = the last one died, the mode switches itself off. */
@@ -842,7 +842,7 @@ static int still_alive(const char *tid, SceUID pid) {
 #define HOME_FLAG "ux0:data/kfreeze/home"
 int kfreezeHome(int state, const char *tid);           /* kfreeze syscall (weak import: absent = error, nothing breaks) */
 static int hp_sel; static unsigned hp_yes_at; static char hp_tid[16]; static SceUID hp_pid; static unsigned hp_t0, hp_prev;
-static int hp_after_yes; static char hp_last_tid[16]; static SceUID hp_last_pid;
+static int hp_after_yes; static unsigned hp_adopt_off; static char hp_last_tid[16]; static SceUID hp_last_pid;
 static int hp_busy(void) { return hp_open || (hp_done_at && now_ms() - hp_done_at < (hp_after_yes ? 6000 : 300)); }   /* 17/12: after No, Home works again at once */
 static tai_hook_ref_t hc_ref[10], ht_ref[4]; static SceUID hc_h[10], ht_h[4];
 static void hc_clear(SceCtrlData *d, int r, int neg) { for (int i = 0; i < r; i++) { d[i].buttons = neg ? 0xFFFFFFFFu : 0; d[i].lx = d[i].ly = d[i].rx = d[i].ry = 128; } }
@@ -893,13 +893,15 @@ static void hp_tick(void) {
   { static int kinit; static unsigned klast; int c = kfreezeHome(9, 0);       /* Home presses counted by the kernel */
     if (c >= 0) { if (!kinit) { kinit = 1; klast = (unsigned)c; } else if ((unsigned)c != klast) { klast = (unsigned)c; say("kernel PS press, count ", klast); say("  presses<<16 | last press ms ", (unsigned)kfreezeHome(10, 0)); say("  game in front / ms since ", (game_active() << 31) | (hp_game_at ? (now_ms() - hp_game_at) & 0xffffff : 0xffffff)); if (hp_open || hp_game_recent()) hp_press("kernel PS"); } } }
   if (hp_pad_ps) { hp_pad_ps = 0; say("pad PS press, count ", hp_ps_seen); if (game_active()) hp_press("pad PS"); }
-  if (!hp_open && !hp_req) { int ks = kfreezeHome(12, 0); if (ks == 1 || ks == 2) { hp_req = 1; put("home: kernel panel adopted\n"); } }   /* never leave a kernel-opened panel without its answer reader */
+  if (!hp_open && !hp_req && now_ms() - hp_adopt_off > 1000) { int ks = kfreezeHome(12, 0); if (ks == 1 || ks == 2) { hp_req = 1; put("home: kernel panel adopted\n"); } }   /* never leave a kernel-opened panel without its answer reader */
   if (hp_req && !hp_open) {
     hp_req = 0; int home = 0;
     if (!running_game(hp_tid, &hp_pid, &home)) {
       if (!hp_last_tid[0]) { char kt[16]; if (kfreezeHome(13, kt) == 0) { kt[15] = 0; sceClibStrncpy(hp_last_tid, kt, 15); hp_last_tid[15] = 0; hp_last_pid = 0; put("home: game told by kfreeze: "); put(kt); put("\n"); } }
       if (hp_last_tid[0] && still_alive(hp_last_tid, hp_last_pid)) { sceClibStrncpy(hp_tid, hp_last_tid, 15); hp_tid[15] = 0; hp_pid = hp_last_pid; put("home: game from memory\n"); }
-      else { put("home: no game found\n"); return; } }
+      else { int kp = kfreezeHome(16, 0); char nm[32]; sceClibMemset(nm, 0, sizeof(nm));   /* 17/12: the kernel knows the game's pid */
+        if (kp > 0 && sceAppMgrGetNameById(kp, nm) >= 0 && nm[0]) { sceClibStrncpy(hp_tid, nm, 15); hp_tid[15] = 0; hp_pid = kp; put("home: game from the kernel pid: "); put(hp_tid); put("\n"); }
+        else { put("home: no game found, kernel panel closed\n"); if (kfreezeHome(12, 0) >= 1) kfreezeHome(5, 0); hp_adopt_off = now_ms(); return; } } }
     hp_open = 1;                                              /* the shell is blind from now on */
     int kst = kfreezeHome(12, 0); int r = kst >= 1 ? 0 : kfreezeHome(1, hp_tid);   /* 17/12: the kernel may have opened it itself at the press */
     if (kst >= 1) put("home: opened by the kernel\n");
@@ -1006,6 +1008,7 @@ static void poll_tick(void) {
  * 40 s: if it is still there at the next start the shell did not survive, and the feature switches itself off. */
 #define LOCK_FLAG LOGDIR "/nolockscreen"
 #define LOCK_PENDING LOGDIR "/nolockscreen.pending"
+#define LOCK_STRIKE LOGDIR "/nolockscreen.strike"
 static SceUID lock_h[NOLOCKSCREEN_PATCH_COUNT] = { -1, -1 };
 static volatile int lock_pending;
 static void lock_release(void) {
@@ -1014,9 +1017,9 @@ static void lock_release(void) {
 }
 static void lock_install(void) {
   if (file_exists(LOCK_PENDING)) {
-    sceIoRemove(LOCK_PENDING); sceIoRemove(LOCK_FLAG);
-    put("nolockscreen.pending found: the last start with it did not survive, switched off\n");
-    return;
+    sceIoRemove(LOCK_PENDING);
+    sceIoRemove(LOCK_STRIKE);
+    put("nolockscreen.pending found (cut start?): kept on (18/12: holding L at power-on is the way out)\n");
   }
   if (!file_exists(LOCK_FLAG) || file_exists(DISABLE_FILE)) return;
   if (!text_base && !shell_bases()) { put("lock screen: SceShell not found\n"); return; }
@@ -1041,7 +1044,7 @@ static int watchdog(SceSize args, void *argp) {
   for (;;) {
     sceKernelDelayThread((vx_wait_until || pendingAt || launch_req) ? 20 * 1000 : 100 * 1000);      /* 20 ms while the cover waits for VitaXMB or a launch is due */
     { static unsigned pt_at; if (now_ms() - pt_at >= 300) { pt_at = now_ms(); poll_tick(); } }   /* about every 300 ms */
-    if (lock_pending && now_ms() >= 40000) { lock_pending = 0; sceIoRemove(LOCK_PENDING); }
+    if (lock_pending && (now_ms() >= 40000 || vxSeen)) {   /* 18/12: the start counts as good once VitaXMB is up, not after 40 s (restarts quickly) */ lock_pending = 0; sceIoRemove(LOCK_PENDING); sceIoRemove(LOCK_STRIKE); }
     DBG(if (ready && !cgd_done && now_ms() - readyAt > 1500) { cgd_done = 1; cgd_install(); })
     DBG(cgd_flush(); hl_flush();)
     if (launch_req && fr_h < 0) do_launch();
@@ -1200,7 +1203,7 @@ int module_start(SceSize args, const void *argp) {
         SceUID wf = sceIoOpen(EARLY_FLAG, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
         if (wf >= 0) { sceIoWrite(wf, "8000", 4); sceIoClose(wf); }
         put("early.pending found: an early launch before 8 s died, back to 8000 ms\n");
-      } else { sceIoRemove(EARLY_FLAG); early_dead = 1; put("early.pending found: last early launch died, feature disabled\n"); } } }
+      } else put("early.pending found: kept on at 8000 ms (18/12: holding L at power-on is the way out)\n"); } }
   { SceUID hp = sceIoOpen(HIDE_PENDING, SCE_O_RDONLY, 0);
     if (hp >= 0) { sceIoClose(hp); sceIoRemove(HIDE_PENDING); hv_dead = 1;
       put("hide.pending found: last run ended hidden, hides limited to 8 s this boot\n"); } }

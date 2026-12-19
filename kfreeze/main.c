@@ -23,10 +23,15 @@
 #include <psp2kern/kernel/suspend.h>
 #include <psp2kern/ctrl.h>
 #include <taihen.h>
+#include <psp2kern/kernel/utils.h>
+#include <psp2kern/kernel/sysroot.h>
+#include <psp2kern/kernel/sysclib.h>
+#include <psp2kern/kernel/threadmgr/thread.h>
 
 #define DIR      "ux0:data/kfreeze"
 #define F_ON     DIR "/on"
 #define F_PEND   DIR "/pending"
+#define F_STRIKE DIR "/strike"
 #define F_LOG    DIR "/log.txt"
 #define F_GO     DIR "/go"
 #define F_PIC    DIR "/pic.raw"   /* 960x544 R G B A, written once by VitaXMB (the end picture of the PSP boot movie) */
@@ -47,6 +52,7 @@ static volatile int win;                 /* a window is open */
 static volatile int hp_mode3, hp_state = -1;   /* the Home panel (declared early: the display hook reads them) */
 static volatile unsigned xmb_pid, last0_pid, other_pid, other_n, xmb_n, swallowed, calls;
 static volatile int hold1;
+static volatile int adn_on;   /* the boot animation is on screen */
 static unsigned shell1;
 #define NP1 6
 static volatile unsigned p1_pid[NP1], p1_null[NP1], p1_set[NP1];
@@ -58,6 +64,28 @@ static char gp_id[NGP][16]; static unsigned *gp_fb[NGP]; static int ngp;
 
 static unsigned ms(void) { return (unsigned)(ksceKernelGetSystemTimeWide() / 1000); }
 
+/* 18/12 v8: the hand-over is done inside VitaXMB's own post: owners go back and that very frame is shown at once.
+ * Before, owners went back from our thread and the screen had no frame of VitaXMB's until its next post: one black frame. */
+static volatile int ho_req, ho_done, ho_res;
+static int give_owners(void) {
+  adn_on = 0; win = 0; hold1 = 0;
+  for (int hh = 0; hh < 2; hh++) TAI_CONTINUE(int, sfb_ref, hh, 1, NULL, 0);
+  int a = 0;
+  for (int hh = 0; hh < 2; hh++) {
+    int w0 = so_want[hh][0] != -1 ? so_want[hh][0] : (int)other_pid;
+    if (w0 > 0) a |= TAI_CONTINUE(int, so_ref, hh, 0, w0); else TAI_CONTINUE(int, sfb_ref, hh, 0, NULL, 0);
+    int w1 = so_want[hh][1] != -1 ? so_want[hh][1] : (int)xmb_pid;
+    if (w1 > 0) a |= TAI_CONTINUE(int, so_ref, hh, 1, w1);
+  }
+  return a;
+}
+/* 18/12 v10 diagnosis: every post that reaches the screen while the boot animation plays (pid, head, index, picture or NULL, ms) */
+#define PL_N 48
+static volatile unsigned pl_n, pl_t[PL_N], pl_pid[PL_N], pl_hi[PL_N];
+static int sfb_pass(int head, int index, const SceDisplayFrameBuf *p, int sync, unsigned pid) {
+  if (adn_on) { unsigned i = pl_n++; if (i < PL_N) { pl_t[i] = ms(); pl_pid[i] = pid; pl_hi[i] = (unsigned)head << 8 | (unsigned)index << 4 | (p && p->base ? 1 : 0); } }
+  return TAI_CONTINUE(int, sfb_ref, head, index, p, sync);
+}
 static int sfb_p(int head, int index, const SceDisplayFrameBuf *p, int sync) {
   calls++;
   unsigned pid = (unsigned)ksceKernelGetProcessId();
@@ -66,10 +94,14 @@ static int sfb_p(int head, int index, const SceDisplayFrameBuf *p, int sync) {
     if (i < NP1) { p1_pid[i] = pid; if (p && p->base) p1_set[i]++; else p1_null[i]++; }
     if (hold1 && p && p->base) { swallowed++; return 0; }
   }
+  if (ho_req && !ho_done && win && head == 0 && index == 0 && p && p->base && pid == other_pid) {
+    ho_res = give_owners(); ho_done = 1;
+    return TAI_CONTINUE(int, sfb_ref, head, index, p, sync);
+  }
   if (index == 0 && p && p->base) {
     if (!win) last0_pid = pid;
     else if (pid != 0x10005) {                          /* (our own posts go straight to the original, never through here) */
-      if (hp_mode3 && hp_state >= 0 && hp_state != 3 && pid == xmb_pid) { if (head == 0) xmb_n++; return TAI_CONTINUE(int, sfb_ref, head, index, p, sync); }
+      if (hp_mode3 && hp_state >= 0 && hp_state != 3 && pid == xmb_pid) { if (head == 0) xmb_n++; return sfb_pass(head, index, p, sync, pid); }
       if (head == 0) {
         if (pid == xmb_pid) xmb_n++;
         else { if (pid != other_pid) { other_pid = pid; other_n = 0; } other_n++; }
@@ -78,7 +110,7 @@ static int sfb_p(int head, int index, const SceDisplayFrameBuf *p, int sync) {
       return 0;
     }
   }
-  return TAI_CONTINUE(int, sfb_ref, head, index, p, sync);
+  return sfb_pass(head, index, p, sync, pid);
 }
 
 static int so_p(int head, int index, SceUID pid) {
@@ -226,7 +258,7 @@ static volatile unsigned new_pid[16]; static volatile int new_port[16];   /* por
 static int is_new_port(unsigned pid, int port) { for (int i = 0; i < 16 && new_port[i]; i++) if (new_port[i] == port + 1 && new_pid[i] == pid) return 1; return 0; }   /* 16/12: by pid too, a port number is per process (another app opened its own 7 and let the shell sound through) */
 static int ao_p(int port, const void *buf) {
   unsigned pid = (unsigned)ksceKernelGetProcessId();
-  /* during a launch window the shell's own start sound (its port, one could hear it over the PSP jingle) is played silent */
+  /* during a launch window the shell's own start sound (its port heard it over the PSP jingle) is played silent */
   if (win && pid == shell1 && buf && !mute_off && !is_new_port(pid, port)) {        /* 16/12: writing zeros into its buffer (+ GetConfig) brought a "close VitaXMB?" dialog */
     mute_n++;                                           /* the buffer is not sent; the call takes the time it would have (1024 samples at 48 kHz, measured) */
     ksceKernelDelayThread(21333);
@@ -327,6 +359,7 @@ int kfreezeHome(int state, const char *tid) {
   else if (state == 10) r = (int)((ps_all << 16) | (ps_last_ms & 0xffff));
   else if (state == 11) r = (int)(ps_long & 0x7fffffff);
   else if (state == 12) r = hp_state;
+  else if (state == 16) r = (int)(xmb_pid & 0x7fffffff);   /* the game the panel is over (its pid) */
   else if (state == 14) r = ps_was;
   else if (state == 13 && tid) { char t[16]; for (int i = 0; i < 16; i++) t[i] = hp_tid[i]; t[15] = 0; r = t[0] ? (ksceKernelMemcpyKernelToUser((void *)tid, t, 16) < 0 ? -2 : 0) : -3; }
   else if (sfb_h >= 0 && hp_uid >= 0) {
@@ -339,7 +372,7 @@ int kfreezeHome(int state, const char *tid) {
 }
 
 static void home_window(void) {
-  /* 17/12 v3 : the game stays on screen, paused (index 0 untouched), the "Quit the game?" band is posted on
+  /* 17/12 v3: the game stays on screen, paused (index 0 untouched), the "Quit the game?" band is posted on
    * index 1 (the shell layer, drawn over the game) on a transparent page. Yes: the game frame is copied first, then
    * shown on index 0 until VitaXMB draws (the game's memory goes away with it). */
   unsigned t0 = ms();
@@ -420,9 +453,134 @@ static int pw_handler(int resume, int eventid, void *args, void *opt) {
   quiet_until = resume ? 0 : ms() + 10000;
   return 0;
 }
+
+/* 18/12: the boot animation. ux0:data/kfreeze/adn (switch) + adn.bin (480 frames, 480x272 pitch 512 RGBA, raw deflate,
+ * 30 fps). Played from module start until VitaXMB streams; the last frame is held. Same safety as a window: "pending" during
+ * the whole play, so a hang there switches kfreeze off at the next start. Delete ux0:data/kfreeze/adn = off. */
+#define F_ADN    DIR "/adn"
+#define F_ADNBIN DIR "/adn.bin"
+#define AW 480
+#define AH 272
+#define AP 512
+#define ANMAX 600
+#define RING  0x100000   /* 18/12 v3: a 1 MB ring kept full by small reads (v2 read 1 MB at once: ~110 ms stalls every 1.3 s) */
+#define CH    0x8000     /* one small card read: 32 KB, a few ms */
+#define FBSZ  (AP * AH * 4)
+static unsigned adn_tab[ANMAX][2];
+/* 18/12 v5: the card is read by its own thread, so a read never delays a frame */
+static volatile unsigned rd_wr, rd_need, rd_stop, rd_n, rd_ms, rd_done = 1;
+static unsigned rd_end; static SceUID rd_f; static char *rd_z;
+static int adn_reader(SceSize a, void *b) {
+  (void)a; (void)b;
+  while (!rd_stop && rd_wr < rd_end) {
+    unsigned w = rd_wr;
+    if (w + CH > rd_need + RING) { ksceKernelDelayThread(2000); continue; }   /* ring full: the player has not caught up */
+    unsigned rp = w % RING, c = CH; if (rp + c > RING) c = RING - rp; if (c > rd_end - w) c = rd_end - w;
+    unsigned ti = ms();
+    if (ksceIoLseek(rd_f, w, SCE_SEEK_SET) < 0) break;
+    int got = ksceIoRead(rd_f, rd_z + rp, c); rd_n++; rd_ms += ms() - ti;
+    if (got <= 0) break;
+    __sync_synchronize();
+    rd_wr = w + (unsigned)got;
+  }
+  __sync_synchronize(); rd_done = 1;
+  return ksceKernelExitDeleteThread(0);
+}
+static void adn_boot(void) {
+  unsigned t0 = ms();
+  SceUID f = ksceIoOpen(F_ADNBIN, SCE_O_RDONLY, 0);
+  if (f < 0) { log_v("adn: no adn.bin ", (unsigned)f); return; }
+  unsigned char hd[16];
+  if (ksceIoRead(f, hd, 16) != 16 || hd[0] != 'A' || hd[1] != 'D' || hd[2] != 'N' || hd[3] != '1') { ksceIoClose(f); log_line("adn: bad header\n"); return; }
+  unsigned n = hd[12] | hd[13] << 8 | hd[14] << 16 | (unsigned)hd[15] << 24, fps = hd[10] | hd[11] << 8;
+  if (!n || n > ANMAX || !fps || (hd[4] | hd[5] << 8) != AW || (hd[6] | hd[7] << 8) != AH || (hd[8] | hd[9] << 8) != AP) { ksceIoClose(f); log_v("adn: bad count ", n); return; }
+  if (ksceIoRead(f, adn_tab, n * 8) != (int)(n * 8)) { ksceIoClose(f); log_line("adn: table\n"); return; }
+  SceUID ub = ksceKernelAllocMemBlock("kfreeze_adn", 0x40408006, 0x200000, NULL);
+  if (ub < 0) ub = ksceKernelAllocMemBlock("kfreeze_adn", 0x30808006, 0x200000, NULL);
+  /* 18/12 v2: v1 inflated straight into the uncached video memory (every back-reference read from it): 149 of 480 frames,
+   * all > 30 ms. Now the frame is inflated in cached memory and copied once into the video buffer. */
+  SceUID uz = ksceKernelAllocMemBlock("kfreeze_adnz", 0x1020D006, RING + 0x20000, NULL);   /* + room to unwrap a frame that crosses the end */
+  SceUID ud = ksceKernelAllocMemBlock("kfreeze_adnd", 0x1020D006, FBSZ, NULL);
+  if (ub < 0 || uz < 0 || ud < 0) { log_v("adn: alloc ", (unsigned)ub); log_v("  ", (unsigned)uz); log_v("  ", (unsigned)ud);
+    if (ub >= 0) ksceKernelFreeMemBlock(ub); if (uz >= 0) ksceKernelFreeMemBlock(uz); if (ud >= 0) ksceKernelFreeMemBlock(ud); ksceIoClose(f); return; }
+  void *b0 = 0, *z = 0, *dec = 0; ksceKernelGetMemBlockBase(ub, &b0); ksceKernelGetMemBlockBase(uz, &z); ksceKernelGetMemBlockBase(ud, &dec);
+  unsigned wr = adn_tab[0][0], fend = adn_tab[n - 1][0] + adn_tab[n - 1][1], io_n = 0, io_ms = 0, dec_ms = 0, dec_max = 0;
+  int shown = -1, cur = 0; unsigned decoded = 0, slow = 0, last_post = 0;
+  unsigned *buf[3] = { b0, (unsigned *)b0 + FBSZ / 4, (unsigned *)b0 + 2 * (FBSZ / 4) };   /* v11: three pictures in turn: the one written is never one a layer may still show */
+  for (int i = 0; i < AP * AH; i++) buf[0][i] = buf[1][i] = buf[2][i] = 0xFF000000u;
+  touch(F_PEND);
+  sfb_h = taiHookFunctionExportForKernel(KERNEL_PID, &sfb_ref, "SceDisplay", 0x9FED47AC, 0x16466675, sfb_p);
+  so_h = taiHookFunctionExportForKernel(KERNEL_PID, &so_ref, "SceDisplay", 0x9FED47AC, 0xB54962A1, so_p);
+  log_v("adn: hooks ", (unsigned)sfb_h); log_v("  ", (unsigned)so_h);
+  if (sfb_h < 0 || so_h < 0) goto out;
+  for (int hh = 0; hh < 2; hh++) for (int ix = 0; ix < 2; ix++) so_want[hh][ix] = -1;
+  so_held = 0; xmb_pid = 0; other_pid = 0; other_n = 0; xmb_n = 0; swallowed = 0; hold1 = 1;
+  for (int i = 0; i < NP1; i++) p1_pid[i] = p1_pid[i] = p1_null[i] = p1_set[i] = 0;
+  win = 1; adn_on = 1; pl_n = 0;
+  unsigned me = (unsigned)ksceKernelGetProcessId();
+  SceDisplayFrameBuf fr = { sizeof(SceDisplayFrameBuf), buf[0], AP, 0, AW, AH };
+  for (int hh = 0; hh < 2; hh++) for (int ix = 0; ix < 2; ix++) TAI_CONTINUE(int, sfb_ref, hh, ix, &fr, 0);   /* posted first, then the owner (15/12) */
+  int so = 0; for (int hh = 0; hh < 2; hh++) for (int ix = 0; ix < 2; ix++) so |= TAI_CONTINUE(int, so_ref, hh, ix, me);
+  int r0 = TAI_CONTINUE(int, sfb_ref, 0, 0, &fr, 1);
+  log_v("adn: owner to us ", (unsigned)so); log_v("adn: first post ", (unsigned)r0);
+  const char *why = "timeout";
+  if (r0 < 0) { why = "first post refused"; goto give; }
+  for (int hh = 0; hh < 2; hh++) TAI_CONTINUE(int, sfb_ref, hh, 1, NULL, 0);   /* v12: index 1 off from the start, the animation on index 0 only: the shell turning index 1 off later (~11 s) no longer changes the layers (a flash) */
+  rd_f = f; rd_z = z; rd_wr = wr; rd_end = fend; rd_need = wr; rd_stop = 0; rd_n = 0; rd_ms = 0; rd_done = 0;
+  SceUID rth = ksceKernelCreateThread("kfreeze_adnrd", adn_reader, 0x40, 0x2000, 0, 0, NULL);
+  if (rth < 0 || ksceKernelStartThread(rth, 0, NULL) < 0) { rd_done = 1; log_v("adn: reader ", (unsigned)rth); why = "no reader"; goto give; }
+  ksceKernelChangeThreadPriority(ksceKernelGetThreadId(), 0x40);   /* 18/12 v4, smooth first (0xA0 starved the first seconds) */
+  while (run) {
+    int sp = ksceKernelSysrootGetShellPid(); if (sp > 0) xmb_pid = (unsigned)sp;   /* the shell's posts are held, never counted */
+    if (other_n >= 8) { why = "VitaXMB posts"; break; }   /* v4: its first post can be black: a few frames in, it shows the menu */
+    if (ms() - t0 > 40000) break;
+    int idx = (int)((ms() - t0) * fps / 1000); if (idx >= (int)n) idx = n - 1;
+    rd_need = adn_tab[idx][0];
+    if (idx != shown && adn_tab[idx][0] + adn_tab[idx][1] > rd_wr) { ksceKernelDelayThread(1000); continue; }   /* not read yet: wait a moment */
+    __sync_synchronize(); wr = rd_wr;
+    if (idx != shown) {
+      unsigned off = adn_tab[idx][0], sz = adn_tab[idx][1]; int nb = (cur + 1) % 3;
+      if (sz <= 0x20000 && off + sz <= wr && off + RING >= wr) {
+        unsigned td = ms(), rp = off % RING;
+        if (rp + sz > RING) memcpy((char *)z + RING, z, rp + sz - RING);   /* the frame crosses the ring's end: its tail follows it */
+        if (ksceDeflateDecompress(dec, FBSZ, (char *)z + rp, NULL) >= 0) { if (ms() - last_post < 20) ksceDisplayWaitVblankStart();   /* v9: buf[nb] was on screen until the vblank after the last post: never write into it before (one frame showed two moments mixed) */
+          memcpy(buf[nb], dec, FBSZ); ksceKernelDcacheCleanRange(buf[nb], FBSZ);   /* v13: the picture is in memory before it is shown, never part of an older one still in the cache (a picture at the wrong moment) */ cur = nb; decoded++; }
+        unsigned dd = ms() - td; dec_ms += dd; if (dd > dec_max) dec_max = dd; if (dd > 20) slow++;
+      }
+      shown = idx; fr.base = buf[cur];
+      for (int hh = 0; hh < 2; hh++) for (int ix = 0; ix < 1; ix++) TAI_CONTINUE(int, sfb_ref, hh, ix, &fr, 1);
+      last_post = ms();
+    } else if (ms() - last_post >= 100) { for (int hh = 0; hh < 2; hh++) for (int ix = 0; ix < 1; ix++) TAI_CONTINUE(int, sfb_ref, hh, ix, &fr, 1); last_post = ms(); }
+    { unsigned el = ms() - t0, nx = (unsigned)(idx + 1) * 1000 / fps;    /* sleep until the next frame is due */
+      ksceKernelDelayThread(idx >= (int)n - 1 ? 8000 : nx > el + 1 ? (nx - el - 1) * 1000 : 1000); }
+  }
+give:
+  rd_stop = 1; for (int w8 = 0; w8 < 1000 && !rd_done; w8++) ksceKernelDelayThread(1000);   /* the reader ends its read first (file and ring stay until then) */
+  io_n = rd_n; io_ms = rd_ms;
+  ksceKernelChangeThreadPriority(ksceKernelGetThreadId(), 0x40);
+  { int a; ho_done = 0; ho_req = 1;
+    for (int w = 0; w < 300 && !ho_done; w++) ksceKernelDelayThread(1000);   /* VitaXMB posts every ~16 ms: done in its next post */
+    if (ho_done) { a = ho_res; log_line("adn: handed over in VitaXMB's own post\n"); }
+    else { ho_done = 1; a = give_owners(); log_line("adn: handed over from here (no post within 300 ms)\n"); }
+    ho_req = 0;
+    log_v("adn: owners given back ", (unsigned)a); }
+  log_line("adn: closed: "); log_line(why); log_line("\n");
+  log_v("  ms played ", ms() - t0); log_v("  frames decoded ", decoded); log_v("  slow decodes (> 20 ms) ", slow); log_v("  last frame ", (unsigned)shown);
+  log_v("  decode ms total ", dec_ms); log_v("  decode ms worst ", dec_max); log_v("  card reads ", io_n); log_v("  card ms ", io_ms);
+  log_v("  VitaXMB pid ", other_pid); log_v("  shell pid ", xmb_pid); log_v("  held posts ", swallowed);
+out:
+  if (!rd_done) log_line("adn: reader still busy, ring kept\n"); else { ksceIoClose(f); ksceKernelFreeMemBlock(uz); }   /* never pull the ring from under a read */
+  ksceKernelFreeMemBlock(ud);   /* the picture block stays: the screen may still show it for a moment */
+  ksceIoRemove(F_PEND);
+}
 static int thread(SceSize a, void *b) {
   (void)a; (void)b;
   ksceIoRemove(F_ACTIVE);
+  if (exists(F_PEND)) {                                   /* 18/12: one cut start (a forced power-off) is forgiven; two in a row switch off */
+    ksceIoRemove(F_PEND);
+    ksceIoRemove(F_STRIKE); log_line("pending found (cut start?): kept on. 18/12: never switched off by itself; holding L at power-on is the way out\n");
+  }
+  if (exists(F_ON) && exists(F_ADN) && !exists(F_PEND)) { log_line("-- kfreeze: boot animation\n"); log_v("system ms ", ms()); adn_boot(); }
   ksceKernelDelayThread(8 * 1000 * 1000);                /* 30 s of waiting was too long; still before VitaXMB's early launch */
   ksceIoMkdir(DIR, 0777);
   log_line("-- kfreeze v1 (coloured screen while a game starts)\n");
@@ -435,10 +593,10 @@ static int thread(SceSize a, void *b) {
   ksceIoRemove(F_GO);
   if (!exists(F_ON)) { log_line("no 'on' file: nothing hooked\n"); return 0; }
   touch(F_PEND);
-  sfb_h = taiHookFunctionExportForKernel(KERNEL_PID, &sfb_ref, "SceDisplay", 0x9FED47AC, 0x16466675, sfb_p);
+  if (sfb_h < 0) sfb_h = taiHookFunctionExportForKernel(KERNEL_PID, &sfb_ref, "SceDisplay", 0x9FED47AC, 0x16466675, sfb_p);
   log_v("hook ksceDisplaySetFrameBufInternal ", (unsigned)sfb_h);
   if (sfb_h < 0) { ksceIoRemove(F_PEND); return 0; }
-  so_h = taiHookFunctionExportForKernel(KERNEL_PID, &so_ref, "SceDisplay", 0x9FED47AC, 0xB54962A1, so_p);
+  if (so_h < 0) so_h = taiHookFunctionExportForKernel(KERNEL_PID, &so_ref, "SceDisplay", 0x9FED47AC, 0xB54962A1, so_p);
   log_v("hook ksceDisplaySetOwner ", (unsigned)so_h);
   if (so_h < 0) { taiHookReleaseForKernel(sfb_h, sfb_ref); sfb_h = -1; ksceIoRemove(F_PEND); return 0; }
   ao_h = taiHookFunctionExportForKernel(KERNEL_PID, &ao_ref, "SceAudio", TAI_ANY_LIBRARY, 0x02DB3F5F, ao_p);
@@ -458,7 +616,7 @@ static int thread(SceSize a, void *b) {
     ps_poll();
     if (pw_events != seen_ev) { seen_ev = pw_events; log_v("power events ", seen_ev); log_v("  last (resume<<16 | id) ", pw_last); }
     /* 16/12: 40 ms let VitaXMB's last (red) launch frame show */
-    if (!cleared && ms() - t0 > 15000) { cleared = 1; ksceIoRemove(F_PEND); log_v("alive 15 s, pending cleared; calls ", calls); }
+    if (!cleared && ms() - t0 > 3000) {   /* 18/12: 15 s made quick restarts count as failures */ cleared = 1; ksceIoRemove(F_PEND); ksceIoRemove(F_STRIKE); log_v("alive 15 s, pending cleared; calls ", calls); }
     ao_flush();
     SceUID g = ksceIoOpen(F_GO, SCE_O_RDONLY, 0);
     if (g >= 0) {
@@ -484,6 +642,7 @@ static int thread(SceSize a, void *b) {
 
 int module_start(SceSize argc, const void *args) {
   (void)argc; (void)args;
+  { SceIoStat st; if (ksceIoGetstat(F_LOG, &st) >= 0 && st.st_size > 65536) ksceIoRemove(F_LOG); }   /* v14: the log never grows past 64 KB (it was 1.5 MB) */
   th = ksceKernelCreateThread("kfreeze", thread, 0x40, 0x4000, 0, 0, NULL);
   if (th >= 0) ksceKernelStartThread(th, 0, NULL);
   return SCE_KERNEL_START_SUCCESS;

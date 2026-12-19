@@ -222,9 +222,11 @@ int main(void)
 		if (sceIoGetstat(CONFIG_DIR "/bootpar.run", &bst) >= 0) { nla_write(CONFIG_DIR "/bootpar.off", "1", 1); sceIoRemove(CONFIG_DIR "/bootpar.run"); }
 		early_boot = !nb && startup_anim && cold && sceIoGetstat(CONFIG_DIR "/bootpar.off", &bst) < 0;
 	}
+	int adn_wait = 0;
+	if (cold && !early_boot) { SceIoStat ast; if (sceIoGetstat("ux0:data/kfreeze/adn", &ast) >= 0) { boot_played = 1; adn_wait = sceIoGetstat("ux0:data/kfreeze/pending", &ast) >= 0; xlog("adn: boot animation on screen, wave waits %d\n", adn_wait); } }   /* 18/12: kfreeze played the boot animation, which ends on this very background: no fade from black */
 	if (early_boot) boot_tick = boot_tick_fn;               /* icons and the rest start from inside the animation */
 	else { icons_now(); startup_rest(); rest_tried = 1; }
-	if (cold) sound_play(SND_OPENING);                      /* the jingle starts with the animation */
+	if (cold && !adn_wait) sound_play(SND_OPENING);         /* the jingle starts with the animation (after the kfreeze boot animation: when the menu shows, below) */
 	TL("sound_play opening");
 	if (early_boot) {
 		SceDateTime bdt;
@@ -1203,7 +1205,10 @@ int main(void)
 		}
 		in_t  = clampf(in_t  + dt_s / 0.30f, 0.0f, 1.0f);
 		out_t = clampf(out_t + dt_s / 0.22f, 0.0f, 1.0f);
-		t += dt_s;
+		if (adn_wait) {                                    /* 18/12: kfreeze still shows the boot animation (its last picture is the wave at t = 0): the wave waits, so it starts on screen exactly where the animation left it */
+			static float adn_poll; adn_poll += dt_s;
+			if (adn_poll >= 0.05f) { SceIoStat pst; adn_poll = 0; if (sceIoGetstat("ux0:data/kfreeze/pending", &pst) < 0) { adn_wait = 0; sound_play(SND_OPENING); xlog("adn: menu on screen, jingle\n"); } }   /* 18/12: the jingle when the menu appears */
+		} else t += dt_s;
 		startup_t = clampf(startup_t + dt_s / 2.2f, 0.0f, 1.0f);
 		{ ++prof_frame; unsigned frame = prof_frame;
 #ifdef VITAXMB_DEBUG
@@ -1512,6 +1517,20 @@ int main(void)
 				gb_close();                                    /* the next launch starts the movie from its first picture again */
 			}
 		}
+		if (rc_shot[0] && (!strcmp(rc_shot, "bgonly") || !strcmp(rc_shot, "bgnow"))) {   /* bgnow: at the current time, then the whole menu at the next frame (menunow) */
+			int now_ = !strcmp(rc_shot, "bgnow"); float bt_ = now_ ? t : 0.0f;        /* 17/12: the menu's background alone, as it is at t = 0 (start without the intro), for the boot animation's last picture */
+			rc_shot[0] = 0;
+			bg_wave_prepass(bt_);
+			vita2d_start_drawing(); vita2d_clear_screen();
+			bg_alpha = 1.0f; draw_background(bt_, month);
+			vita2d_end_drawing(); vita2d_wait_rendering_done(); vita2d_swap_buffers();
+			sceDisplayWaitVblankStart(); sceDisplayWaitVblankStart();
+			if (now_) { save_screenshot("bgnow"); strcpy(rc_shot, "menunow"); t -= dt_s; }
+			else { save_screenshot("bgonly"); save_raw_frame("ux0:data/VitaXMB/bgonly.raw"); }
+			xlog("background alone saved (t = 0, month %d)\n", month);
+		}
+		{ static int ho_fc = -1; if (ho_fc < 0) { SceIoStat hst; ho_fc = sceIoGetstat(CONFIG_DIR "/hoshot", &hst) >= 0 ? 0 : 99; }   /* 18/12 diagnosis: frames 5 to 14 after a cold start, to catch the dark frame at the hand-over */
+		  if (ho_fc < 99) { ho_fc++; if (ho_fc >= 5 && ho_fc <= 14 && !rc_shot[0]) { snprintf(rc_shot, sizeof(rc_shot), "ho%02d_w%d", ho_fc, adn_wait); sceKernelDelayThread(-50000 + 50000); save_screenshot(rc_shot); rc_shot[0] = 0; } if (ho_fc > 14) ho_fc = 99; } }
 		if (rc_shot[0]) { sceKernelDelayThread(50000); save_screenshot(rc_shot); rc_shot[0] = 0; }
 	}
 
