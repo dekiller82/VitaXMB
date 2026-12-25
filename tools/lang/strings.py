@@ -85,6 +85,8 @@ ENTRIES = [
                      'Новая папка', '새 폴더', '新增資料夾', '新建文件夹')),
     ('Select Games', O('ゲームを選ぶ', 'Choisir les jeux', 'Elegir juegos', 'Spiele auswählen', 'Scegli i giochi', 'Spellen kiezen',
                        'Escolher jogos', 'Выбрать игры', '게임 선택', '選擇遊戲', '选择游戏')),
+    ('Search Games', O('ゲームを検索', 'Rechercher des jeux', 'Buscar juegos', 'Spiele suchen', 'Cerca giochi', 'Spellen zoeken',
+                       'Procurar jogos', 'Поиск игр', '게임 검색', '搜尋遊戲', '搜索游戏')),
     ('Rename Folder', O('フォルダー名を変更', 'Renommer le dossier', 'Cambiar nombre de carpeta', 'Ordner umbenennen', 'Rinomina cartella',
                         'Map hernoemen', 'Mudar o nome da pasta', 'Переименовать папку', '폴더 이름 변경', '重新命名資料夾', '重命名文件夹')),
     ('Delete Folder', O('フォルダーを削除', 'Supprimer le dossier', 'Eliminar carpeta', 'Ordner löschen', 'Elimina cartella', 'Map verwijderen',
