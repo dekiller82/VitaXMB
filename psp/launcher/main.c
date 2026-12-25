@@ -34,22 +34,26 @@ static int has_ext(const char *p, const char *ext)
 	return 1;
 }
 
-/* a PS1 classic: its DATA.PSAR starts with PSISOIMG / PSTITLEI */
-static int is_pops(const char *path)
+/* What an EBOOT.PBP holds, by the first eight bytes of its DATA.PSAR */
+enum { PBP_GAME, PBP_POPS, PBP_STORE };
+
+static int pbp_type(const char *path)
 {
 	SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
-	if (fd < 0) return 0;
+	if (fd < 0) return PBP_GAME;
 	unsigned char h[0x28];
 	int ok = sceIoRead(fd, h, sizeof(h)) == sizeof(h) && !memcmp(h, "\0PBP", 4);
-	int pops = 0;
+	int type = PBP_GAME;
 	if (ok) {
 		unsigned psar = h[0x24] | (h[0x25] << 8) | (h[0x26] << 16) | ((unsigned)h[0x27] << 24);
 		char m[8];
-		if (psar && sceIoLseek32(fd, (int)psar, PSP_SEEK_SET) == (int)psar && sceIoRead(fd, m, 8) == 8)
-			pops = !memcmp(m, "PSISOIMG", 8) || !memcmp(m, "PSTITLEI", 8);
+		if (psar && sceIoLseek32(fd, (int)psar, PSP_SEEK_SET) == (int)psar && sceIoRead(fd, m, 8) == 8) {
+			if (!memcmp(m, "PSISOIMG", 8) || !memcmp(m, "PSTITLEI", 8)) type = PBP_POPS;     /* a PS1 classic */
+			else if (!memcmp(m, "NPUMDIMG", 8)) type = PBP_STORE;                             /* a PSP game of the PlayStation Store: an encrypted UMD image */
+		}
 	}
 	sceIoClose(fd);
-	return pops;
+	return type;
 }
 
 /* VXMB.LOG next to VXMB.TXT: what was asked and what the loadexec calls answered (the last line tells how far it got when the system reboots into the game) */
@@ -165,23 +169,24 @@ int main(int argc, char *argv[])
 		return 0;
 	}
 
+	static char disc_eboot[] = "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN";
 	SceKernelLoadExecVSHParam param;
 	memset(&param, 0, sizeof(param));
 	param.size = sizeof(param);
 
 	if (has_ext(path, ".iso") || has_ext(path, ".cso") || has_ext(path, ".zso") || has_ext(path, ".dax") || has_ext(path, ".jso")) {
-		static char eboot[] = "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN";
 		sctrlSEMountUmdFromFile(path, 0, 0);                   /* the image is the "disc" */
 		sctrlSESetDiscType(PSP_UMD_TYPE_GAME);
 		sctrlSESetBootConfFileIndex(MODE_INFERNO);             /* the Inferno driver, Adrenaline's default */
-		param.args = strlen(eboot) + 1;
-		param.argp = eboot;
+		param.args = strlen(disc_eboot) + 1;
+		param.argp = disc_eboot;
 		param.key = "umdemu";
-		sctrlKernelLoadExecVSHWithApitype(PSP_INIT_APITYPE_UMD_EMU_MS1, eboot, &param);
+		sctrlKernelLoadExecVSHWithApitype(PSP_INIT_APITYPE_UMD_EMU_MS1, disc_eboot, &param);
 	} else {
+		int type = pbp_type(path);
 		param.args = strlen(path) + 1;
 		param.argp = path;
-		if (is_pops(path)) {
+		if (type == PBP_POPS) {
 			static char vsh_args[0x400];                                /* what the stock XMB hands over besides: the vshmain arguments, a 0x400 byte block */
 			static unsigned char sfo[0x1400];
 			static VxmbLoadParam pp;
@@ -206,6 +211,18 @@ int main(int argc, char *argv[])
 			param.key = "pops";
 			logmsg("pops %s: plain\n", path);
 			r = sctrlKernelLoadExecVSHWithApitype(PSP_INIT_APITYPE_MS5, path, &param);
+			logmsg("  -> %08X\n", r);
+		} else if (type == PBP_STORE) {
+			/* The system's own NP9660 driver mounts the image inside the PBP as disc0: and starts the program on it: the PBP is the file to load, the disc's
+			 * EBOOT.BIN is the argument. Started as a "game" (homebrew) it ends up back in the XMB. No ISO driver may be selected: this program's own start
+			 * made Adrenaline select one (see the PS1 case above). */
+			sctrlSESetBootConfFileIndex(MODE_UMD);
+			sctrlSESetUmdFile("");
+			param.args = strlen(disc_eboot) + 1;
+			param.argp = disc_eboot;
+			param.key = "umdemu";
+			logmsg("store game %s: apitype 0x%03X\n", path, PSP_INIT_APITYPE_UMD_EMU_MS1);
+			int r = sctrlKernelLoadExecVSHWithApitype(PSP_INIT_APITYPE_UMD_EMU_MS1, path, &param);
 			logmsg("  -> %08X\n", r);
 		} else {
 			param.key = "game";
