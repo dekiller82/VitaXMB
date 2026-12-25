@@ -20,8 +20,9 @@ static void xlog(const char *fmt, ...)
 	sceIoClose(fd);
 }
 
-/* Start-up timing: "T+ <ms since the process began> ms <step>" in log.txt (one open/append per line, startup only). */
-/* The lines are kept in memory until the second frame is out (tl_flush): an open/append/close on ux0 per line cost far more than it measured. */
+/* Start-up timing: "T+ <ms since the process began> ms <step>" in log.txt, debug builds only.
+ * The lines are kept in memory until the second frame is out (tl_flush): an open/append/close on ux0 per line cost far more than it measured. */
+#ifdef VITAXMB_DEBUG
 static char tl_buf[8192];
 static volatile unsigned tl_len;
 static volatile int tl_live, tl_lk;
@@ -46,6 +47,10 @@ static void tl_flush(void)
 	__sync_lock_release(&tl_lk);
 }
 #define TL(s) tl_log(s)
+#else
+#define TL(s) ((void)0)
+static void tl_flush(void) { }
+#endif
 
 /* Breadcrumbs for freezes. Debug builds only. The lines are queued in memory and a helper thread (dbg_thread, remote.h) writes them out
  * every 100 ms: file access on this console can stall a thread for tens of milliseconds, which must never happen on the frame loop. */

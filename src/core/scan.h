@@ -1,10 +1,10 @@
 #pragma once
 
-/* 15/12: each app's param.sfo was opened twice on every start (about 40 files on the memory card, 0.6 s) and LiveArea's database was opened
+/* Each app's param.sfo was opened twice on every start (about 40 files on the memory card, 0.6 s) and LiveArea's database was opened
  * whenever its stamp moved, which every game launch does. The result is now kept per folder in apps.cache, keyed by the folder's own date:
- * a folder that is the same as last time is not read at all. */
+ * a folder that is the same as last time is not read at all. A bubble whose real name could not be found is not kept, so it is looked up again. */
 #define APPS_CACHE CONFIG_DIR "/apps.cache"
-#define APPS_CMAX 128
+#define APPS_CMAX 1024
 typedef struct { char dir[16]; char key[24]; char title[64]; char tid[16]; } AppC;
 static AppC *apps_c;
 static int apps_cn;
@@ -42,8 +42,8 @@ static void scan_apps(void)
 	TL("  scan_apps: start (appdb_begin)");
 
 	apps_cache_load();
-	static AppC nw[APPS_CMAX];
-	int nwn = 0, changed = 0;
+	AppC *nw = malloc(APPS_CMAX * sizeof(AppC));
+	int nwn = 0, changed = 0, next = 0;
 	SceUID dfd = sceIoDopen("ux0:app");
 	if (dfd >= 0) {
 		SceIoDirent ent;
@@ -53,25 +53,29 @@ static void scan_apps(void)
 			    SCE_S_ISDIR(ent.d_stat.st_mode)) {
 				char path[128], title[64] = "", tid[16] = "", key[24];
 				app_key(key, sizeof(key), &ent.d_stat.st_mtime);
-				int have = 0;
-				for (int ci = 0; ci < apps_cn; ci++)
+				int have = 0, keep = 1, fresh = 0;
+				for (int k = 0; k < apps_cn; k++) {                 /* the folders come in the same order as last time: look where the last one was found first */
+					int ci = (next + k) % apps_cn;
 					if (!strcmp(apps_c[ci].dir, ent.d_name) && !strcmp(apps_c[ci].key, key)) {
-						snprintf(title, sizeof(title), "%s", apps_c[ci].title); snprintf(tid, sizeof(tid), "%s", apps_c[ci].tid); have = 1; break;
+						snprintf(title, sizeof(title), "%s", apps_c[ci].title); snprintf(tid, sizeof(tid), "%s", apps_c[ci].tid); have = 1; next = ci + 1; break;
 					}
+				}
 				snprintf(path, sizeof(path), "ux0:app/%s/sce_sys/param.sfo", ent.d_name);
 				if (!have && sfo_get_string(path, "TITLE", title, sizeof(title))) {
 					/* the bubbles Adrenaline's tools make for PSP and PS1 games keep one letter in param.sfo; LiveArea's own database has the name */
 					if (strlen(title) <= 1 || !strncmp(ent.d_name, "PSPEMU", 6)) {
 						char real[64];
 						if (appdb_title(ent.d_name, real, sizeof(real))) snprintf(title, sizeof(title), "%s", real);
+						else keep = 0;
 					}
 					clean_title(title);
 					if (!sfo_get_string(path, "TITLE_ID", tid, sizeof(tid)))
 						snprintf(tid, sizeof(tid), "%s", ent.d_name);
-					have = 1; changed = 1;
+					have = 1; fresh = 1;
 				}
-				if (have && nwn < APPS_CMAX && !strchr(title, '\t')) {
+				if (have && keep && nw && nwn < APPS_CMAX && !strchr(title, '\t')) {
 					AppC *c = &nw[nwn++];
+					changed |= fresh;
 					snprintf(c->dir, sizeof(c->dir), "%s", ent.d_name); snprintf(c->key, sizeof(c->key), "%s", key);
 					snprintf(c->title, sizeof(c->title), "%s", title); snprintf(c->tid, sizeof(c->tid), "%s", tid);
 				}
@@ -94,7 +98,7 @@ static void scan_apps(void)
 			memset(&ent, 0, sizeof(ent));
 		}
 		sceIoDclose(dfd);
-		if (changed || nwn != apps_cn) {                    /* an app came, went or changed: the cache is written again */
+		if (nw && (changed || nwn != apps_cn)) {                    /* an app came, went or changed: the cache is written again */
 			FILE *cf = fopen(APPS_CACHE ".tmp", "wb");
 			if (cf) {
 				fprintf(cf, "VXAPPS1\n");
@@ -104,6 +108,8 @@ static void scan_apps(void)
 			}
 		}
 	}
+	free(nw);
+	free(apps_c); apps_c = NULL; apps_cn = 0;
 	TL(appdb_state ? "  scan_apps: ux0:app dir+sfo done (appdb used)" : "  scan_apps: ux0:app dir+sfo done (appdb not used)");
 	scan_psp_games();                                 /* the games of Adrenaline's folders, with or without a bubble */
 	TL("  scan_apps: scan_psp_games");

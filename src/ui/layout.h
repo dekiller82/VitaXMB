@@ -32,22 +32,6 @@ static void launch_request(const Item *it)
 		else if (!strncmp(tid, "PSPEMU", 6) && strcmp(tid, "PSPEMUCFW")) tid = psp_bubble_launch_id(tid);       /* an old Adrenaline bubble: through the launcher when its modules are missing */
 		snprintf(uri, sizeof(uri), "psgm:play?titleid=%s", tid);
 	}
-	/* 16/12: the screen is handed to kfreeze FIRST, before the memory card writes below (a red frame showed meanwhile) */
-	{ SceUID kf = strcmp(tid, "PSPEMUCFW") ? sceIoOpen("ux0:data/kfreeze/active", SCE_O_RDONLY, 0) : -1;
-	  if (kf >= 0) {                                   /* the kfreeze kernel module runs: it shows its own screen until the game draws */
-		sceIoClose(kf);
-		SceUID g = sceIoOpen("ux0:data/kfreeze/go", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
-		if (g >= 0) { sceIoWrite(g, tid, strlen(tid)); sceIoClose(g); }   /* the game's id: kfreeze shows its own picture if it has one */
-		sceKernelDelayThread(20000);                    /* its thread looks every 10 ms */
-	  } else {
-		SceUID cf = (nla_on && strcmp(tid, "PSPEMUCFW")) ? sceIoOpen("ux0:data/NoLiveArea/cover", SCE_O_RDONLY, 0) : -1;
-		if (cf >= 0) { sceIoClose(cf); scePowerRequestDisplayOff(); }
-	  } }
-	if (nla_on && snd_jingle_t0 && sound_playing(SND_STARTGAME)) {          /* the plugin goes on with the jingle when the system closes us */
-		SceUID jf = sceIoOpen("ux0:data/NoLiveArea/jingle", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
-		if (jf >= 0) { sceIoWrite(jf, &snd_jingle_t0, 8); sceIoClose(jf); }
-	}
-	audio_run = 0;                                                  /* our sound stops here; the plugin goes on with the jingle */
 	lastplayed_save(it->id);
 	if (nla_on && !strcmp(tid, "PSPEMUCFW")) {                      /* Adrenaline 8 restarts itself once; tell the NoLiveArea plugin not to react (see plugin/nolivearea) */
 		SceUID af = sceIoOpen("ux0:data/NoLiveArea/adrenaline", SCE_O_WRONLY | SCE_O_CREAT, 0777);
@@ -56,9 +40,6 @@ static void launch_request(const Item *it)
 	{ SceUID rf = sceIoOpen("ux0:data/VitaXMB/launch.req", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);     /* tells the VXMBReturn plugin this game was started from here */
 	  if (rf >= 0) sceIoClose(rf); }
 	vs_shutdown();
-	/* 15/12: the shell's shrink picture showed before the plugin's black cover came on (it reacts a little late).
-	 * With the plugin and its cover on, the panel goes dark here; the plugin switches it back on when the game is in front
-	 * (or after its 15 s cover limit, or when VitaXMB comes back). Never without the plugin: nothing would switch it on. */
 	sceKernelDelayThread(10000);
 	int r = sceAppMgrLaunchAppByUri(flags[launch_mode], uri);
 	trace("launch_request %s flags=%x -> %08x\n", uri, flags[launch_mode], r);

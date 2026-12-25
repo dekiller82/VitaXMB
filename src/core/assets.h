@@ -17,8 +17,8 @@ static int icon_k(const vita2d_texture *t)
 
 /* start-up prefetch (core/prefetch.h): the files of the first screen are read on helper threads */
 static vita2d_texture *pre_tex(const char *path);
-static uint8_t *pre_font, *pre_pgf, *pre_fg_rco;
-static size_t pre_font_n, pre_pgf_n, pre_fg_n;
+static uint8_t *pre_pgf, *pre_fg_rco;
+static size_t pre_pgf_n, pre_fg_n;
 
 static vita2d_texture *xicon(const char *name)
 {

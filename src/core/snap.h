@@ -93,13 +93,18 @@ static void snap_release(void)
 	if (snap_blk >= 0) { sceKernelFreeMemBlock(snap_blk); snap_blk = -1; snap_base = NULL; }
 }
 
-/* Keeps where the cursor is and (with_picture) the frame just rendered: call after vita2d_end_drawing, before the swap. */
-static void snap_save(int cat, int cur, int depth, const int *stack, int with_picture)
+static SnapHdr snap_pend;
+static uint8_t *snap_px;
+static int snap_have;
+
+/* Keeps, in memory, where the cursor is and (with_picture) the frame just rendered: call after vita2d_end_drawing, before the swap.
+ * snap_write() puts it on the card once the game boot movie is over: 2 MB written during the movie would make it stutter. */
+static void snap_take(int cat, int cur, int depth, const int *stack, int with_picture)
 {
-	if (depth > 1 || (depth == 1 && cur != M_MEMCARD && cur != M_FOLDER && cur != M_VCOL)) { sceIoRemove(SNAP_PATH); return; }
+	if (depth > 1 || (depth == 1 && cur != M_MEMCARD && cur != M_FOLDER && cur != M_VCOL)) return;
 	SnapHdr h;
 	memset(&h, 0, sizeof(h));
-	h.magic = SNAP_MAGIC; h.ver = SNAP_VER; h.appver = snap_appver(); h.cfg = snap_cfg_stamp(); h.month = snap_month_now();
+	h.magic = SNAP_MAGIC; h.ver = SNAP_VER; h.appver = snap_appver(); h.month = snap_month_now();
 	h.theme = theme; h.custom_rgb = custom_rgb;
 	h.cat = cat; h.cur = cur; h.depth = depth; h.stack0 = depth ? stack[0] : cat;
 	h.sel_cat = menus[cat].sel; h.sel_cur = menus[cur].sel;
@@ -122,15 +127,25 @@ static void snap_save(int cat, int cur, int depth, const int *stack, int with_pi
 			}
 		}
 	}
+	snap_pend = h;
+	snap_px = px;
+	snap_have = 1;
+}
+
+static void snap_write(void)
+{
+	sceIoRemove(SNAP_PATH);                                  /* a half-written file is never taken: its size would not match */
+	if (!snap_have) return;
+	snap_have = 0;
+	snap_pend.cfg = snap_cfg_stamp();
 	sceIoMkdir(CONFIG_DIR, 0777);
 	sceIoMkdir(CONFIG_DIR "/cache", 0777);
-	sceIoRemove(SNAP_PATH);                                  /* a half-written file is never taken: its size would not match */
 	SceUID fd = sceIoOpen(SNAP_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
 	if (fd >= 0) {
-		int ok = sceIoWrite(fd, &h, sizeof(h)) == (int)sizeof(h);
-		if (ok && px) ok = sceIoWrite(fd, px, SNAP_BYTES) == (int)SNAP_BYTES;
+		int ok = sceIoWrite(fd, &snap_pend, sizeof(snap_pend)) == (int)sizeof(snap_pend);
+		if (ok && snap_px) ok = sceIoWrite(fd, snap_px, SNAP_BYTES) == (int)SNAP_BYTES;
 		sceIoClose(fd);
 		if (!ok) sceIoRemove(SNAP_PATH);
 	}
-	free(px);
+	free(snap_px); snap_px = NULL;
 }

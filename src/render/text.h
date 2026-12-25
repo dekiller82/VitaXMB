@@ -40,7 +40,7 @@ static int atlas_clear_thread(SceSize args, void *argp)
 	return 0;
 }
 
-/* 15/12: the 3.7 MB font is no longer read whole at start (the memory card is the slow part of start-up). FreeType reads it from the
+/* The 3.7 MB font is no longer read whole at start (the memory card is the slow part of start-up). FreeType reads it from the
  * file as glyphs are needed, and HarfBuzz gets each table it asks for (cmap, GSUB, hmtx...) through FreeType, once. */
 static hb_blob_t *ft_ref_table(hb_face_t *f, hb_tag_t tag, void *user)
 {
@@ -54,17 +54,27 @@ static hb_blob_t *ft_ref_table(hb_face_t *f, hb_tag_t tag, void *user)
 	return hb_blob_create((const char *)b, (unsigned)len, HB_MEMORY_MODE_WRITABLE, b, free);
 }
 
-/* ---- the font file as FreeType's stream (15/12) ----
+/* ---- the font file as FreeType's stream ----
  * Opening the 3.7 MB font through stdio cost 0.44 s at every start (FreeType reads the CFF tables in small pieces, each one a call to the
  * memory card). The stream reads through a cache of 64 KB blocks instead. */
 #define FTF_BLK 65536
 #define FTF_NB 4
 static SceUID ftf_fd = -1;
+static char ftf_path[64];
 static unsigned long ftf_size;
 static uint8_t *ftf_blk[FTF_NB];
 static long ftf_at[FTF_NB] = { -1, -1, -1, -1 };
 static unsigned ftf_use[FTF_NB], ftf_tick, ftf_reads;
 static FT_StreamRec ftf_stream;
+/* one block into dst; a handle that no longer works (after standby, for instance) is opened again once: a failed read would leave letters blank for good */
+static int ftf_block(uint8_t *dst, unsigned long at, unsigned long want)
+{
+	for (int go = 0; go < 2; go++) {
+		if (go) { if (ftf_fd >= 0) sceIoClose(ftf_fd); ftf_fd = sceIoOpen(ftf_path, SCE_O_RDONLY, 0); }
+		if (ftf_fd >= 0 && sceIoLseek32(ftf_fd, (int)at, SCE_SEEK_SET) >= 0 && sceIoRead(ftf_fd, dst, (SceSize)want) == (int)want) return 1;
+	}
+	return 0;
+}
 static unsigned long ftf_read(FT_Stream st, unsigned long off, unsigned char *buf, unsigned long n)
 {
 	(void)st;
@@ -82,7 +92,7 @@ static unsigned long ftf_read(FT_Stream st, unsigned long off, unsigned char *bu
 			if (!ftf_blk[k] && !(ftf_blk[k] = malloc(FTF_BLK))) return done;
 			ftf_at[k] = -1;
 			unsigned long want = ftf_size - blk < FTF_BLK ? ftf_size - blk : FTF_BLK;
-			if (sceIoLseek32(ftf_fd, (int)blk, SCE_SEEK_SET) < 0 || sceIoRead(ftf_fd, ftf_blk[k], (SceSize)want) != (int)want) return done;
+			if (!ftf_block(ftf_blk[k], blk, want)) return done;
 			ftf_at[k] = (long)blk; ftf_reads++;
 		}
 		ftf_use[k] = ++ftf_tick;
@@ -101,6 +111,7 @@ static int ftf_open(const char *path)
 	int sz = sceIoLseek32(ftf_fd, 0, SCE_SEEK_END);
 	if (sz <= 0) { sceIoClose(ftf_fd); ftf_fd = -1; return 0; }
 	ftf_size = (unsigned long)sz;
+	snprintf(ftf_path, sizeof(ftf_path), "%s", path);
 	memset(&ftf_stream, 0, sizeof(ftf_stream));
 	ftf_stream.size = ftf_size;
 	ftf_stream.read = ftf_read;

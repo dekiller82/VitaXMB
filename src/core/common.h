@@ -112,11 +112,15 @@ static void flush_free(void)
 	free_count = 0;
 }
 
-/* Start-up runs the CPU, bus and GPU at their top clocks (444/222/222/166 MHz) and goes back to the usual ones a few seconds after the first
+/* Start-up runs the CPU, bus and GPU at their top clocks (444/222/222/166 MHz) and goes back to the ones it found a few seconds after the first
  * frame, and before any app is started or this one exits: the clocks are the system's, so they must never reach a game. */
-static volatile int clk_boosted;
+static int clk_boosted, clk_was[4];
 static void clocks_boost(void)
 {
+	clk_was[0] = scePowerGetArmClockFrequency();
+	clk_was[1] = scePowerGetBusClockFrequency();
+	clk_was[2] = scePowerGetGpuClockFrequency();
+	clk_was[3] = scePowerGetGpuXbarClockFrequency();
 	scePowerSetArmClockFrequency(444);
 	scePowerSetBusClockFrequency(222);
 	scePowerSetGpuClockFrequency(222);
@@ -127,8 +131,8 @@ static void clocks_normal(void)
 {
 	if (!clk_boosted) return;
 	clk_boosted = 0;
-	scePowerSetArmClockFrequency(333);
-	scePowerSetBusClockFrequency(222);
-	scePowerSetGpuClockFrequency(166);
-	scePowerSetGpuXbarClockFrequency(111);
+	if (clk_was[0] > 0) scePowerSetArmClockFrequency(clk_was[0]);
+	if (clk_was[1] > 0) scePowerSetBusClockFrequency(clk_was[1]);
+	if (clk_was[2] > 0) scePowerSetGpuClockFrequency(clk_was[2]);
+	if (clk_was[3] > 0) scePowerSetGpuXbarClockFrequency(clk_was[3]);
 }

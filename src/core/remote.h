@@ -125,41 +125,6 @@ static void save_screenshot(const char *name)
 	sceIoClose(fd);
 }
 
-/* The picture on screen now, raw: 960x544, 4 bytes a pixel (R G B A, the display's own order), for the kfreeze kernel module. */
-static void save_raw_frame(const char *path)
-{
-	SceDisplayFrameBuf fbi;
-	memset(&fbi, 0, sizeof(fbi));
-	fbi.size = sizeof(fbi);
-	if (sceDisplayGetFrameBuf(&fbi, SCE_DISPLAY_SETBUF_NEXTFRAME) < 0 || !fbi.base) return;
-	int pitch = fbi.pitch ? fbi.pitch : 1024;
-	sceIoMkdir("ux0:data/kfreeze", 0777);
-	char tmp[96]; snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	SceUID fd = sceIoOpen(tmp, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
-	if (fd < 0) return;
-	int ok = 1;
-	for (int y = 0; y < SCREEN_H && ok; y++) ok = sceIoWrite(fd, (const uint8_t *)fbi.base + (size_t)y * pitch * 4, SCREEN_W * 4) == SCREEN_W * 4;
-	sceIoClose(fd);
-	if (ok) { sceIoRemove(path); sceIoRename(tmp, path); } else sceIoRemove(tmp);
-}
-
-static int shot_req_thread(SceSize args, void *argp)
-{
-	(void)args; (void)argp;
-	for (;;) {
-		sceKernelDelayThread(500000);
-		if (rc_shot[0]) continue;
-		SceUID fd = sceIoOpen(CONFIG_DIR "/shot.req", SCE_O_RDONLY, 0);
-		if (fd < 0) continue;
-		char nm[40]; int n = sceIoRead(fd, nm, sizeof(nm) - 1); sceIoClose(fd);
-		sceIoRemove(CONFIG_DIR "/shot.req");
-		int k = 0; if (n > 0) for (int i = 0; i < n && k < 39; i++) if ((nm[i] >= 'a' && nm[i] <= 'z') || (nm[i] >= '0' && nm[i] <= '9') || nm[i] == '-') nm[k++] = nm[i];
-		nm[k] = 0;
-		snprintf(rc_shot, sizeof(rc_shot), "%s", k ? nm : "shot");
-	}
-	return 0;
-}
-
 /* Actions queued by the UI and carried out once per frame, after input. */
 enum { ACT_NONE, ACT_EXIT_ASK, ACT_EXIT_DO, ACT_ARTDEC_ASK, ACT_ARTDEC_DO, ACT_URI, ACT_START, ACT_INFO, ACT_REFRESH,
        ACT_NEWFOLDER, ACT_SELECT, ACT_RENAME, ACT_DELFOLDER_ASK, ACT_DELFOLDER_DO, ACT_REMOVE, ACT_NLA_ASK, ACT_NLA_DO, ACT_REBOOT_DO,

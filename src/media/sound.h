@@ -48,7 +48,7 @@ static int16_t *sound_read_asset(int i, int *frames)
 	return buf;
 }
 
-/* 15/12: start-up only waits for the sounds it needs (the opening jingle only on a cold start); the 0.5 MB start-game jingle and
+/* Start-up only waits for the sounds it needs (the opening jingle only on a cold start); the 0.5 MB start-game jingle and
  * the others are read by sound_late_start()'s thread after the first frames. skip: a mask of 1 << SND_x not read now. */
 static void sound_load_mask(unsigned skip)
 {
@@ -90,35 +90,11 @@ static void sound_late_wait(void)
 	snd_late_th = -2;                                              /* done: never started again */
 }
 
-static void sound_load_all(void)
-{
-	for (int i = 0; i < SND_COUNT; i++) {
-		if (sounds[i].data) continue;                              /* already there */
-		char path[96];
-		snprintf(path, sizeof(path), "app0:assets/sounds/%s.pcm", snd_files[i]);
-		SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-		if (fd < 0) continue;
-		int size = sceIoLseek32(fd, 0, SCE_SEEK_END);
-		sceIoLseek32(fd, 0, SCE_SEEK_SET);
-		int16_t *buf = malloc(size);
-		if (buf && sceIoRead(fd, buf, size) == size) {
-			sounds[i].data = buf;
-			sounds[i].frames = size / 4;
-			sounds[i].pos = sounds[i].frames; /* idle */
-		} else {
-			free(buf);
-		}
-		sceIoClose(fd);
-	}
-}
-
-static unsigned long long snd_jingle_t0;
 static void sound_play(int id)
 {
 	if (!sound_on) return;
 	if (!sounds[id].data && snd_fallback[id] >= 0) id = snd_fallback[id];
 	if (sounds[id].data) sounds[id].pos = 0;
-	if (id == SND_STARTGAME) snd_jingle_t0 = sceKernelGetSystemTimeWide();   /* the NoLiveArea plugin plays the rest once we are closed */
 }
 
 /* ---- a theme's sounds: Sony ADPCM ("VAGp"), as stored in system_plugin.rco ---- */
