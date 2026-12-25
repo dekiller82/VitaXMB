@@ -71,7 +71,7 @@ static void draw_iconpick(float t)
 		if (ra <= 3) continue;
 		int sel = i == ip_sel;
 		if (sel) vita2d_draw_rectangle(cx - IP_CELL_W / 2 + 4, cy - IP_CELL_H / 2 + 3, IP_CELL_W - 8, IP_CELL_H - 6, WHITE(ra * 22 / 100));
-		vita2d_texture *tx = i == 0 ? ip_default_tex() : col_icons[i - 1];
+		vita2d_texture *tx = i == 0 ? ip_default_tex() : col_icon_tex(i - 1);
 		if (tx) draw_icon_wh(tx, cx, cy, sel ? 72 : 62, sel ? 72 : 62, ra * (sel ? 100 : 82) / 100);
 		if (i == 0) ptext_vc(cx - ptext_width(14, T("Default")) / 2.0f, cy + 34, WHITE(ra * 6 / 10), 14, T("Default"));
 	}

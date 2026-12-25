@@ -79,6 +79,14 @@ static int gb_open(void)
 	return 1;
 }
 
+/* The movie may have been opened ahead of time (main.c): the logo follows the setting as it is now. */
+static void gb_logo_sync(void)
+{
+	if (!gb_ok || !gb_psv == !boot_logo) return;
+	if (gb_psv) { vita2d_wait_rendering_done(); vita2d_free_texture(gb_psv); gb_psv = NULL; }
+	else gb_psv = vita2d_load_PNG_file("app0:assets/psp/psv_logo.png");
+}
+
 /* decodes the next picture of the stream into gb_frame; 1 when there is one */
 static int gb_decode_next(void)
 {

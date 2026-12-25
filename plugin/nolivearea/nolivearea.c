@@ -13,6 +13,7 @@
 #include <psp2/power.h>
 #include <psp2/appmgr.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/ctrl.h>
 #include <stdarg.h>
 
 /* NLA_DEBUG (cmake -DNLA_DEBUG=ON) adds the tracing hooks, the per-event log and the one-shot probes; the release build has none of them */
@@ -421,7 +422,21 @@ static void cover_request(unsigned ms) {
   if (hv_mode) { hv_request(ms); return; }
   if (cover_dead && ms > 8000) ms = 8000; cover_until = now_ms() + ms; release_at = 0; cover_want = 1;
 }
-static void cover_release(void) { hv_release(); cover_want = 0; if (covering) release_at = now_ms() + 300; }
+static volatile unsigned cover_delay = 300;           /* ms between the release request and the screen coming back (60 once VitaXMB has drawn something) */
+static void cover_release(void) { hv_release(); cover_want = 0; if (covering) release_at = now_ms() + cover_delay; cover_delay = 300; }
+/* Keep the cover until VitaXMB has really drawn its first frame. VitaXMB creates VX_READY right after its first swap; vx_wait_arm removes it
+ * before a launch, so an old one is never taken. The wait ends when the file appears, when another app activates, or after VX_WAIT_MS at the
+ * latest (an older VitaXMB never signals), and the cover's own time limit still applies. */
+#define VX_READY LOGDIR "/vxready"
+#define VX_WAIT_MS 10000
+static volatile unsigned vx_wait_until;
+static int vx_is(unsigned id) { return is_vx(id) || (vxId && id == vxId); }
+static void vx_wait_end(int ready_seen) {
+  vx_wait_until = 0;
+  put(ready_seen ? "cover released: VitaXMB has drawn\n" : "cover released: VitaXMB never signalled ready\n");
+  if (ready_seen) cover_delay = 60;
+  cover_release();
+}
 
 /* int sceAppMgrReceiveShellEvent(void *ev): the shell's event pump */
 static int ev_patched(unsigned *ev) {
@@ -529,6 +544,15 @@ static void hv_release(void) {
   if (!hv_on) return;
   hv_on = 0; sceIoRemove(HIDE_PENDING); put("hide off (an app is in front)\n");
 }
+#define VX_TID "VXMB00001"
+static int app_running(const char *tid) { SceUID id = -1; return sceAppMgrGetIdByName(&id, tid) >= 0 && id > 0; }
+/* Called just before every launch of VitaXMB that happens under the cover. Nothing changes when VitaXMB already runs (it is only resumed and
+ * would not signal again; the signal it may just have given must stay) or in hide mode. */
+static void vx_wait_arm(void) {
+  if (hv_mode || app_running(VX_TID)) return;
+  sceIoRemove(VX_READY);
+  vx_wait_until = now_ms() + VX_WAIT_MS;
+}
 static void launch_schedule(const char *why, unsigned delay_ms) {
   if (!vx_installed()) { put("launch skipped: VitaXMB is not installed\n"); return; }
   launch_why = why; launch_tries = 0; launch_at = now_ms() + delay_ms; launch_req = 1;
@@ -537,7 +561,9 @@ static void do_launch(void) {
   if (now_ms() < launch_at) return;
   launch_req = 0;
   if (!vx_installed()) return;
+  vx_wait_arm();
   int r = TAI_CONTINUE(int, UriLaunch_ref, 0x20000, VX_URI);
+  if (r < 0) vx_wait_until = 0;                          /* nothing was started: nothing to wait for */
   put(launch_why); say(" launch result ", (unsigned)r);
   if (r >= 0 && verify_n < 2) { verify_at = now_ms() + 2500; verify_n++; }   /* the first launch can end on the LiveArea page only */
   /* the destroy of the old app can still be running; AppMgr then refuses for a moment, so try again shortly */
@@ -572,7 +598,14 @@ static void relaunch_request(void) {
   launch_schedule("relaunch", 120);
 }
 
-OBSA(Activate, act_add(a); pendingAt = 0; vxSeen = 1; vx_left_at = 0; early_ok(); hide_release(); cover_release())
+/* A game releases the cover as always. VitaXMB, when it was launched under the cover, needs a few more seconds before its first frame: the
+ * watchdog releases the cover then. */
+static void on_activate(unsigned id) {
+  if (vx_wait_until && vx_is(id)) return;
+  vx_wait_until = 0;
+  cover_release();
+}
+OBSA(Activate, act_add(a); pendingAt = 0; vxSeen = 1; vx_left_at = 0; early_ok(); hide_release(); on_activate(a))
 OBSA(Deactivate, act_del(a); if (is_vx(a)) vx_left_at = now_ms())
 /* VitaXMB writes ADR_FLAG just before it starts Adrenaline (PSPEMUCFW). Adrenaline 8.0.2 froze the Vita on
  * its second launch (kernel module loaded) after the display cover switched the screen off and on again, so
@@ -632,10 +665,8 @@ static int Stat_p(unsigned id, unsigned *out) {
  *     This is the safety net for a missed Destroy event;
  *   - after any launch of VitaXMB the plugin checks 2.5 s later that it is running, and launches once more if only LiveArea opened.
  * ux0:data/VitaXMB/return.off turns the safety net and the retry off (the hooks keep working). */
-#define VX_TID "VXMB00001"
 #define REQ_FILE "ux0:data/VitaXMB/launch.req"
 #define RET_OFF "ux0:data/VitaXMB/return.off"
-static int app_running(const char *tid) { SceUID id = -1; return sceAppMgrGetIdByName(&id, tid) >= 0 && id > 0; }
 static int running_game(char *tid, SceUID *pid, int *home) {
   SceInt32 ids[8];
   int n = sceAppMgrGetRunningAppIdListForShell(ids, 8), found = 0;
@@ -732,8 +763,8 @@ static void lock_install(void) {
 static int watchdog(SceSize args, void *argp) {
   (void)args; (void)argp;
   for (;;) {
-    sceKernelDelayThread(100 * 1000);
-    { static int pt; if (++pt >= 3) { pt = 0; poll_tick(); } }   /* about every 300 ms */
+    sceKernelDelayThread(vx_wait_until ? 20 * 1000 : 100 * 1000);      /* quicker while the cover waits for VitaXMB's first frame */
+    { static unsigned pt_at; if (now_ms() - pt_at >= 300) { pt_at = now_ms(); poll_tick(); } }
     if (lock_pending && now_ms() >= 40000) { lock_pending = 0; sceIoRemove(LOCK_PENDING); }
     DBG(if (ready && !cgd_done && now_ms() - readyAt > 1500) { cgd_done = 1; cgd_install(); })
     DBG(cgd_flush(); hl_flush();)
@@ -758,6 +789,7 @@ static int watchdog(SceSize args, void *argp) {
           SceUID pf = sceIoOpen(EARLY_PENDING, SCE_O_WRONLY | SCE_O_CREAT, 0777);
           if (pf >= 0) sceIoClose(pf);
           put("early launch\n");
+          cover_request(15000);                 /* black until VitaXMB has drawn its first frame */
           launch_schedule("early", 0);          /* started from the shell's main thread by the frame hook */
           if (fr_h < 0) do_launch();            /* no frame hook: this thread starts it, as before */
         }
@@ -776,6 +808,10 @@ static int watchdog(SceSize args, void *argp) {
       }
     }
     nocover:
+    if (vx_wait_until) {
+      if (file_exists(VX_READY)) vx_wait_end(1);
+      else if (now_ms() >= vx_wait_until) vx_wait_end(0);
+    }
     if (covering && ((release_at && now_ms() >= release_at) || now_ms() >= cover_until)) {
       scePowerRequestDisplayOn(); covering = 0; release_at = 0; sceIoRemove(COVER_PENDING); put("cover off\n");
     }
@@ -816,7 +852,9 @@ static int watchdog(SceSize args, void *argp) {
     if (!vx_installed()) { put("app destroyed: VitaXMB not installed, no launch\n"); continue; }
     lastLaunch = now_ms();
     put("app destroyed: launching VitaXMB\n");
+    vx_wait_arm();
     int r = TAI_CONTINUE(int, UriLaunch_ref, 0x20000, VX_URI);
+    if (r < 0) vx_wait_until = 0;
     char line[40], tmp[12]; int p = 0;
     const char *m = "launch result "; for (int i = 0; m[i]; i++) line[p++] = m[i];
     hex8(tmp, (unsigned)r); for (int i = 0; i < 8; i++) line[p++] = tmp[i];
@@ -829,6 +867,16 @@ int module_start(SceSize args, const void *argp) {
   (void)args; (void)argp;
   sceIoMkdir(LOGDIR, 0777);
   put("-- NoLiveArea tracer started\n");
+  /* Rescue: L and R held while the console starts = the plugin does nothing this time and the stock Vita menu comes up (no early launch, no
+   * black cover, no lock-screen patch). Read a few times: the buttons are sampled once the shell loads us. */
+  { SceCtrlData pd; int held = 0;
+    for (int i = 0; i < 5 && !held; i++) {
+      sceClibMemset(&pd, 0, sizeof(pd));
+      if (sceCtrlPeekBufferPositive(0, &pd, 1) >= 0 && (pd.buttons & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) == (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) held = 1;
+      else sceKernelDelayThread(20 * 1000);
+    }
+    if (held) { put("rescue: L+R held at start, plugin off this time\n"); return SCE_KERNEL_START_SUCCESS; } }
+  sceIoRemove(VX_READY);                      /* never take a signal left by an earlier session */
   { SceUID cp = sceIoOpen(PSCONFIRM_RUN, SCE_O_RDONLY, 0);
     if (cp >= 0) { sceIoClose(cp); sceIoRemove(PSCONFIRM_RUN); sceIoRemove(PSCONFIRM_FLAG);
       put("psconfirm.run found: the last confirm-dialog call killed the shell, psconfirm disabled\n"); } }

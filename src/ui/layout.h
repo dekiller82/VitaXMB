@@ -157,7 +157,9 @@ static PtFont *stock_clock_font(void)
 	if (!tried) {
 		tried = 1;
 		size_t n = 0;
-		uint8_t *b = boot_read_file("app0:assets/psp/ltn0.pgf", &n);
+		uint8_t *b = NULL;
+		if (pre_pgf) { b = pre_pgf; n = pre_pgf_n; pre_pgf = NULL; }      /* read on a helper thread (core/prefetch.h) */
+		else b = boot_read_file("app0:assets/psp/ltn0.pgf", &n);
 		if (b) { f = pt_font_parse(b, n); if (!f) free(b); }
 	}
 	return f;
@@ -292,6 +294,135 @@ static void glow_release(vita2d_texture *src)
 		}
 }
 
+/* ---- the glows' cache ----
+ * Making a glow (blur + upscale) took ~25 ms each, ~800 ms for all the icons at every start. A glow only depends on the alpha of its icon, so the
+ * result (the alpha plane, RGB is always white) is kept in one file keyed by a hash of that alpha plus its size: a theme's other icon simply
+ * has another key. The file is read once at the first glow; new glows are appended after the first seconds of running (glow_cache_save).
+ * A file with the wrong magic/version or an inconsistent size is ignored and rewritten; a glow not in it is made as before. */
+#define GLOW_CACHE_PATH CONFIG_DIR "/cache/glow.bin"
+#define GLOW_CACHE_MAGIC 0x31475856u            /* "VXG1" */
+#define GLOW_CACHE_VER 1u                       /* bump when the glow's look changes (blur passes, boost, GLOW_PAD) */
+#define GLOW_CACHE_MAX 256
+#define GLOW_CACHE_FILE_MAX (8 * 1024 * 1024)
+typedef struct { uint64_t key; int w, h; const uint8_t *a; uint8_t *own; int saved; } GlowCE;
+static GlowCE gce[GLOW_CACHE_MAX];
+static int gce_n, gce_loaded, gce_valid_all, gce_dirty;
+static uint8_t *gce_buf;
+
+static void glow_cache_load(void)
+{
+	gce_loaded = 1;
+	SceUID fd = sceIoOpen(GLOW_CACHE_PATH, SCE_O_RDONLY, 0);
+	if (fd < 0) return;
+	int size = sceIoLseek32(fd, 0, SCE_SEEK_END);
+	sceIoLseek32(fd, 0, SCE_SEEK_SET);
+	if (size < 8 || size > GLOW_CACHE_FILE_MAX) { sceIoClose(fd); return; }
+	uint8_t *buf = malloc((size_t)size);
+	if (!buf || sceIoRead(fd, buf, size) != size) { free(buf); sceIoClose(fd); return; }
+	sceIoClose(fd);
+	uint32_t magic, ver;
+	memcpy(&magic, buf, 4); memcpy(&ver, buf + 4, 4);
+	if (magic != GLOW_CACHE_MAGIC || ver != GLOW_CACHE_VER) { free(buf); return; }
+	int pos = 8;
+	while (pos + 12 <= size && gce_n < GLOW_CACHE_MAX) {
+		uint16_t w, h;
+		memcpy(&gce[gce_n].key, buf + pos, 8); memcpy(&w, buf + pos + 8, 2); memcpy(&h, buf + pos + 10, 2);
+		pos += 12;
+		if (w == 0 || h == 0 || pos + (int)w * h > size) { pos = -1; break; }
+		gce[gce_n].w = w; gce[gce_n].h = h; gce[gce_n].a = buf + pos; gce[gce_n].own = NULL; gce[gce_n].saved = 1;
+		gce_n++;
+		pos += (int)w * h;
+	}
+	gce_valid_all = pos == size;
+	gce_buf = buf;
+	TL("  glow cache loaded");
+}
+
+/* the hash of what a glow is made from: the icon's alpha plane, its size and the glow's own constants */
+static uint64_t glow_key(const vita2d_texture *src, int k)
+{
+	int w = vita2d_texture_get_width(src), h = vita2d_texture_get_height(src);
+	const uint8_t *d = vita2d_texture_get_datap(src);
+	int stride = vita2d_texture_get_stride(src);
+	uint64_t x = 1469598103934665603ull ^ ((uint64_t)GLOW_CACHE_VER << 32 | (uint64_t)k << 24 | GLOW_PAD);
+	x = (x ^ (uint64_t)w) * 1099511628211ull;
+	x = (x ^ (uint64_t)h) * 1099511628211ull;
+	for (int y = 0; y < h; y++) {
+		const uint8_t *p = d + (size_t)y * stride + 3;
+		for (int i = 0; i < w; i++) x = (x ^ p[i * 4]) * 1099511628211ull;
+	}
+	return x;
+}
+
+static vita2d_texture *glow_cache_get(uint64_t key, int gw, int gh)
+{
+	if (!gce_loaded) glow_cache_load();
+	for (int i = 0; i < gce_n; i++) {
+		if (gce[i].key != key || gce[i].w != gw || gce[i].h != gh) continue;
+		vita2d_texture *g = vita2d_create_empty_texture(gw, gh);
+		if (!g) return NULL;
+		uint8_t *o = vita2d_texture_get_datap(g);
+		int ostride = vita2d_texture_get_stride(g);
+		for (int y = 0; y < gh; y++) {
+			uint32_t *row = (uint32_t *)(o + (size_t)y * ostride);
+			const uint8_t *a = gce[i].a + (size_t)y * gw;
+			for (int x = 0; x < gw; x++) row[x] = 0x00FFFFFFu | ((uint32_t)a[x] << 24);       /* R, G, B = 255 and the alpha, as the texture's bytes lie */
+		}
+		vita2d_texture_set_filters(g, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+		return g;
+	}
+	return NULL;
+}
+
+static void glow_cache_put(uint64_t key, vita2d_texture *g)
+{
+	if (!gce_loaded) glow_cache_load();
+	int gw = vita2d_texture_get_width(g), gh = vita2d_texture_get_height(g);
+	for (int i = 0; i < gce_n; i++) if (gce[i].key == key && gce[i].w == gw && gce[i].h == gh) return;
+	if (gce_n >= GLOW_CACHE_MAX || gw <= 0 || gh <= 0 || gw > 65535 || gh > 65535 || gw * gh > 512 * 1024) return;
+	uint8_t *own = malloc((size_t)gw * gh);
+	if (!own) return;
+	const uint8_t *o = vita2d_texture_get_datap(g);
+	int ostride = vita2d_texture_get_stride(g);
+	for (int y = 0; y < gh; y++)
+		for (int x = 0; x < gw; x++) own[(size_t)y * gw + x] = o[(size_t)y * ostride + x * 4 + 3];
+	gce[gce_n].key = key; gce[gce_n].w = gw; gce[gce_n].h = gh; gce[gce_n].a = own; gce[gce_n].own = own; gce[gce_n].saved = 0;
+	gce_n++;
+	gce_dirty = 1;
+}
+
+/* Called some seconds after the first frame (and now and then): new glows are appended to the file (a damaged file is rewritten whole). */
+static void glow_cache_save(void)
+{
+	if (!gce_dirty) return;
+	int rewrite = !gce_valid_all;
+	size_t total = rewrite ? 8 : 0;
+	for (int i = 0; i < gce_n; i++) if (rewrite || !gce[i].saved) total += 12 + (size_t)gce[i].w * gce[i].h;
+	if (rewrite && total > GLOW_CACHE_FILE_MAX) return;
+	uint8_t *out = malloc(total);
+	if (!out) return;
+	size_t pos = 0;
+	if (rewrite) { uint32_t m = GLOW_CACHE_MAGIC, v = GLOW_CACHE_VER; memcpy(out, &m, 4); memcpy(out + 4, &v, 4); pos = 8; }
+	for (int i = 0; i < gce_n; i++) {
+		if (!rewrite && gce[i].saved) continue;
+		uint16_t w = (uint16_t)gce[i].w, h = (uint16_t)gce[i].h;
+		memcpy(out + pos, &gce[i].key, 8); memcpy(out + pos + 8, &w, 2); memcpy(out + pos + 10, &h, 2);
+		memcpy(out + pos + 12, gce[i].a, (size_t)w * h);
+		pos += 12 + (size_t)w * h;
+	}
+	if (!rewrite) {                                         /* appended to a file of the right size: if it is not what was read, rewrite next time */
+		SceIoStat st;
+		if (sceIoGetstat(GLOW_CACHE_PATH, &st) < 0) { free(out); gce_valid_all = 0; return; }
+	}
+	sceIoMkdir(CONFIG_DIR "/cache", 0777);
+	SceUID fd = sceIoOpen(GLOW_CACHE_PATH, SCE_O_WRONLY | SCE_O_CREAT | (rewrite ? SCE_O_TRUNC : SCE_O_APPEND), 0777);
+	int ok = 0;
+	if (fd >= 0) { ok = sceIoWrite(fd, out, (SceSize)pos) == (int)pos; sceIoClose(fd); }
+	free(out);
+	if (ok) { for (int i = 0; i < gce_n; i++) gce[i].saved = 1; gce_valid_all = 1; gce_dirty = 0; TL("  glow cache saved"); }
+	else gce_valid_all = 0;                                 /* the next save rewrites the whole file */
+}
+
 /* A soft white bloom shaped like the icon, as on the PSP's selected item. */
 static vita2d_texture *glow_for(vita2d_texture *src)
 {
@@ -302,6 +433,11 @@ static vita2d_texture *glow_for(vita2d_texture *src)
 	int k = icon_k(src);                                       /* a 2x icon: blur on the PSP-sized grid, the glow texture comes out 2x too */
 	int sw = vita2d_texture_get_width(src) / k, sh = vita2d_texture_get_height(src) / k;
 	int w = sw + 2 * GLOW_PAD, h = sh + 2 * GLOW_PAD;
+	uint64_t gkey = glow_key(src, k);
+	{
+		vita2d_texture *gc = glow_cache_get(gkey, w * k, h * k);
+		if (gc) { glows[glow_n++].glow = gc; return gc; }
+	}
 	uint8_t *a = calloc((size_t)w * h, 1), *tmp = calloc((size_t)w * h, 1);
 	vita2d_texture *g = NULL;
 	if (a && tmp) {
@@ -336,6 +472,7 @@ static vita2d_texture *glow_for(vita2d_texture *src)
 		}
 	}
 	free(a); free(tmp);
+	if (g) glow_cache_put(gkey, g);
 	glows[glow_n++].glow = g;
 	return g;
 }

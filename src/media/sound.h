@@ -48,26 +48,46 @@ static int16_t *sound_read_asset(int i, int *frames)
 	return buf;
 }
 
-static void sound_load_all(void)
+/* Start-up only waits for the sounds it needs (the opening jingle only on a cold start); the 0.5 MB start-game jingle and
+ * the others are read by sound_late_start()'s thread after the first frames. skip: a mask of 1 << SND_x not read now. */
+static void sound_load_mask(unsigned skip)
 {
 	for (int i = 0; i < SND_COUNT; i++) {
-		if (sounds[i].data) continue;                              /* already there */
+		if (sounds[i].data || (skip & (1u << i))) continue;        /* already there / later */
 		char path[96];
 		snprintf(path, sizeof(path), "app0:assets/sounds/%s.pcm", snd_files[i]);
 		SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
 		if (fd < 0) continue;
 		int size = sceIoLseek32(fd, 0, SCE_SEEK_END);
 		sceIoLseek32(fd, 0, SCE_SEEK_SET);
-		int16_t *buf = malloc(size);
+		int16_t *buf = size > 0 ? malloc(size) : NULL;
 		if (buf && sceIoRead(fd, buf, size) == size) {
-			sounds[i].data = buf;
 			sounds[i].frames = size / 4;
 			sounds[i].pos = sounds[i].frames; /* idle */
+			__sync_synchronize();
+			sounds[i].data = buf;                                  /* published last: the mixer and sound_play() only look at a complete sound */
 		} else {
 			free(buf);
 		}
 		sceIoClose(fd);
 	}
+}
+static SceUID snd_late_th = -1;
+static int snd_late_thread(SceSize args, void *argp) { (void)args; (void)argp; sound_load_mask(1u << SND_OPENING); return 0; }
+static void sound_late_start(void)
+{
+	if (snd_late_th >= 0) return;
+	SceUID th = sceKernelCreateThread("xmb_sndlate", snd_late_thread, 0x10000110, 0x4000, 0, 0, NULL);
+	if (th >= 0 && sceKernelStartThread(th, 0, NULL) >= 0) snd_late_th = th;
+	else { if (th >= 0) sceKernelDeleteThread(th); sound_load_mask(1u << SND_OPENING); }
+}
+/* before a sound that may still be on its way (the start-game jingle): waits for the late thread (only if a game starts in the first second) */
+static void sound_late_wait(void)
+{
+	if (snd_late_th < 0) return;
+	sceKernelWaitThreadEnd(snd_late_th, NULL, NULL);
+	sceKernelDeleteThread(snd_late_th);
+	snd_late_th = -2;                                              /* done: never started again */
 }
 
 static void sound_play(int id)

@@ -15,11 +15,17 @@ static int icon_k(const vita2d_texture *t)
 	return 1;
 }
 
+/* start-up prefetch (core/prefetch.h): the files of the first screen are read on helper threads */
+static vita2d_texture *pre_tex(const char *path);
+static uint8_t *pre_pgf, *pre_fg_rco;
+static size_t pre_pgf_n, pre_fg_n;
+
 static vita2d_texture *xicon(const char *name)
 {
 	char path[96];
 	snprintf(path, sizeof(path), "app0:assets/icons/tex_%s.png", name);
-	vita2d_texture *t = vita2d_load_PNG_file(path);
+	vita2d_texture *t = pre_tex(path);
+	if (!t) t = vita2d_load_PNG_file(path);
 	if (t) {
 		vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
 		if ((vita2d_texture_get_width(t) == 128 || vita2d_texture_get_width(t) == 56) && hi_icon_n < 128) hi_icons[hi_icon_n++] = t;

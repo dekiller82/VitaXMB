@@ -53,7 +53,9 @@ static vita2d_texture *res_fg(const char *label)
 	if (!res_stock_fg_tried) {
 		res_stock_fg_tried = 1;
 		size_t n = 0;
-		uint8_t *d = boot_read_file("app0:assets/psp/system_plugin_fg.rco", &n);
+		uint8_t *d = NULL;
+		if (pre_fg_rco) { d = pre_fg_rco; n = pre_fg_n; pre_fg_rco = NULL; }      /* read on a helper thread (core/prefetch.h) */
+		else d = boot_read_file("app0:assets/psp/system_plugin_fg.rco", &n);
 		if (d) res_stock_fg = rco_open(d, n);
 	}
 	return res_stock_fg ? rco_image_by_label(res_stock_fg, label) : NULL;
@@ -74,7 +76,8 @@ static vita2d_texture *res_hires(const char *name)
 			tried[i] = 1;
 			char path[64];
 			snprintf(path, sizeof(path), "app0:assets/psp/status_%s.png", name);
-			tex[i] = vita2d_load_PNG_file(path);
+			tex[i] = pre_tex(path);
+			if (!tex[i]) tex[i] = vita2d_load_PNG_file(path);
 			if (tex[i]) vita2d_texture_set_filters(tex[i], SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
 		}
 		return tex[i];

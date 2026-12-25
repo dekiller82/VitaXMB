@@ -40,7 +40,7 @@ static void ac_select_col(int c)
 static int ac_icon_index(int c)
 {
 	if (col_icon[c] >= 0) return col_icon[c];
-	for (int i = 0; i < n_col_icons; i++) if (col_icons[i] == col_tex0[c]) return i;
+	for (int i = 0; i < n_col_icons; i++) if (col_icons[i] && col_icons[i] == col_tex0[c]) return i;
 	return -1;
 }
 

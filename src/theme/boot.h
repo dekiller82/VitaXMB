@@ -16,6 +16,7 @@ static void wave_rt_draw(float alpha);
 static float boot_sky_t0, boot_hand_t, boot_end_t;
 static float boot_handoff_ms;                                 /* how long the background wave has been running when the boot ends */
 static uint64_t boot_hand_abs;                                /* process time (us) at which the wave began */
+static void (*boot_tick)(void);                              /* main.c: called after each frame of the animation (start-up work that needs the main thread) */
 static int boot_played;                                       /* set once the animation ran, so the XMB skips its own fade from black */
 
 static void boot_event(const char *ev, float t, void *user)
@@ -41,7 +42,8 @@ static uint8_t *boot_read_file(const char *path, size_t *n)
 }
 
 /* Plays the animation; any of Cross, Circle or Start skips it. month is 0..11, col the background wave's colour. */
-static void text_prewarm(int steps);                   /* text.h: builds the letters the menus will need, a few a frame */
+static void text_prewarm(int steps);
+static void vx_ready(void);                            /* core/nolivearea.h */                   /* text.h: builds the letters the menus will need, a few a frame */
 
 static void boot_play(int month, void (*backdrop)(float, float), const unsigned char col[3], void (*shot)(const char *))
 {
@@ -157,6 +159,8 @@ static void boot_play(int month, void (*backdrop)(float, float), const unsigned 
 			shot(nm);
 		}
 		vita2d_swap_buffers();
+		vx_ready();                                                /* the animation is on the screen: the plugin may lift its cover (once) */
+		if (boot_tick) boot_tick();
 	}
 	boot_handoff_ms = boot_hand_t < 1.0e8f ? ms - boot_hand_t : 0.0f;
 	if (boot_handoff_ms < 0.0f) boot_handoff_ms = 0.0f;

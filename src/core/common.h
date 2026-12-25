@@ -60,6 +60,7 @@
 #include "stb_vorbis.c"
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_TRUETYPE_TABLES_H
 #include FT_OUTLINE_H
 #include <harfbuzz/hb.h>
 #include <vita2d.h>
@@ -109,4 +110,29 @@ static void flush_free(void)
 	vita2d_wait_rendering_done();
 	for (int i = 0; i < free_count; i++) vita2d_free_texture(free_list[i]);
 	free_count = 0;
+}
+
+/* Start-up runs the CPU, bus and GPU at their top clocks (444/222/222/166 MHz) and goes back to the ones it found a few seconds after the first
+ * frame, and before any app is started or this one exits: the clocks are the system's, so they must never reach a game. */
+static int clk_boosted, clk_was[4];
+static void clocks_boost(void)
+{
+	clk_was[0] = scePowerGetArmClockFrequency();
+	clk_was[1] = scePowerGetBusClockFrequency();
+	clk_was[2] = scePowerGetGpuClockFrequency();
+	clk_was[3] = scePowerGetGpuXbarClockFrequency();
+	scePowerSetArmClockFrequency(444);
+	scePowerSetBusClockFrequency(222);
+	scePowerSetGpuClockFrequency(222);
+	scePowerSetGpuXbarClockFrequency(166);
+	clk_boosted = 1;
+}
+static void clocks_normal(void)
+{
+	if (!clk_boosted) return;
+	clk_boosted = 0;
+	if (clk_was[0] > 0) scePowerSetArmClockFrequency(clk_was[0]);
+	if (clk_was[1] > 0) scePowerSetBusClockFrequency(clk_was[1]);
+	if (clk_was[2] > 0) scePowerSetGpuClockFrequency(clk_was[2]);
+	if (clk_was[3] > 0) scePowerSetGpuXbarClockFrequency(clk_was[3]);
 }

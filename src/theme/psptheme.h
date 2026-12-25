@@ -1067,10 +1067,37 @@ static int pt_fb_tried[3];
 
 static uint8_t *boot_read_file(const char *path, size_t *n);
 
+/* Reading and parsing jpn0.pgf (1.6 MB) at the first kana/kanji froze the menu 0.74 s (the column showing "modoru \u623b\u308b").
+ * A low-priority thread started once the first frames are out (main.c) now does it; pt_fb_font() waits for that thread if it is still at it
+ * (only when Japanese text shows within its first second or so), and never reads the file twice. */
+static SceUID pt_jpn_th = -1;
+static int pt_jpn_thread(SceSize args, void *argp)
+{
+	(void)args; (void)argp;
+	size_t n = 0;
+	uint8_t *b = boot_read_file("app0:assets/psp/jpn0.pgf", &n);
+	if (b) { pt_fb[PF_JPN] = pt_font_parse(b, n); if (!pt_fb[PF_JPN]) free(b); }
+	return 0;
+}
+static void pt_fb_prefetch(void)
+{
+	if (pt_fb_tried[PF_JPN] || pt_jpn_th >= 0) return;
+	SceUID th = sceKernelCreateThread("xmb_jpnfont", pt_jpn_thread, 0x10000110, 0x10000, 0, 0, NULL);
+	int sr = th >= 0 ? sceKernelStartThread(th, 0, NULL) : -1;
+	if (th < 0 || sr < 0) xlog("jpn0 thread: create %08x start %08x\n", (unsigned)th, (unsigned)sr);
+	if (th < 0) return;
+	if (sr < 0) { sceKernelDeleteThread(th); return; }
+	pt_fb_tried[PF_JPN] = 1;                   /* the thread reads it: pt_fb_font() only waits */
+	pt_jpn_th = th;
+}
+
 static PtFont *pt_fb_font(int fi)
 {
 	if (fi == PF_UI) return pt_font;
 	if (fi != PF_JPN && fi != PF_KR) return NULL;
+	if (fi == PF_JPN && pt_jpn_th >= 0) {
+		sceKernelWaitThreadEnd(pt_jpn_th, NULL, NULL); sceKernelDeleteThread(pt_jpn_th); pt_jpn_th = -1;
+	}
 	if (!pt_fb_tried[fi]) {
 		pt_fb_tried[fi] = 1;
 		size_t n = 0;

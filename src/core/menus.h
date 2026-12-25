@@ -56,9 +56,10 @@ static void build_menus(void)
 		if (ph) snprintf(ph->sub, sizeof(ph->sub), "Open in Photos");
 	}
 	add_folder(CAT_MUSIC, "Memory Stick™", "", M_TRACKS, tex_ms_s);
-	items_tr = 0; scan_music_wrapper(); items_tr = 3;
+	/* the music and video lists are read after the first frame (late_scan_tick, main.c) */
+	TL(" menus: scan_music");
 	add_folder(CAT_VIDEO, "Memory Stick™", "", M_VIDEOS, tex_ms_s);
-	items_tr = 0; scan_videos(); items_tr = 3;
+	TL(" menus: scan_videos");
 
 	/* Network: the Vita's online apps */
 	/* System apps are opened with their own URI schemes: starting them by title ID
@@ -81,11 +82,15 @@ static void build_menus(void)
 	for (int c = 0; c < CAT_COUNT; c++) col_fixed[c] = menus[c].count;       /* what each column has of its own: the placed folders and apps come after it */
 
 
+	TL(" menus: lists built");
 	columns_load();
 	folders_load();
+	TL(" menus: columns+folders loaded");
 	scan_apps();
-	scan_saves();
+	TL(" menus: scan_apps total");
+	/* the saved-data list is read after the first frame as well (late_scan_tick, main.c) */
 	update_game_counts();
+	TL(" menus: update_game_counts");
 }
 
 /* Icon art is decoded on a worker thread (file I/O + PNG decode + downscale are far too slow for
