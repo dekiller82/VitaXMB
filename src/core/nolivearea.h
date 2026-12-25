@@ -30,10 +30,9 @@ static float note_s;
 	"Pressing the PS button in a game still shows the LiveArea."
 /* shown when an update replaced the plugin file: what changed in the plugin (update this text with every release that changes it) */
 #define NLA_NEWS "VitaXMB was updated and replaced the NoLiveArea plugin.\n" \
-	"New: the screen stays black until VitaXMB is really\n" \
-	"on screen, so the old LiveArea never shows between\n" \
-	"two screens. VitaXMB also no longer starts twice\n" \
-	"when the Vita turns on.\n" \
+	"New: the screen stays black until VitaXMB is drawn.\n" \
+	"Hold L + R while the Vita starts to skip the\n" \
+	"plugin that time.\n" \
 	"The old version stays loaded until the Vita restarts.\n" \
 	"Restart now to load the new version."
 static int nla_reboot_ask;        /* set after the plugin was installed / removed: the Vita must restart to apply it */
