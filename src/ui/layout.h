@@ -340,7 +340,7 @@ static vita2d_texture *glow_for(vita2d_texture *src)
 	return g;
 }
 
-static int is_game_folder(int m) { return m == M_MEMCARD || m == M_SAVES || m == M_FOLDER || m == M_VCOL; }
+static int is_game_folder(int m) { return m == M_MEMCARD || m == M_SAVES || m == M_FOLDER || m == M_VCOL || m == M_SEARCH; }
 static int menu_layout(int m) { return is_game_folder(m) ? LAY_GAME : (m >= M_VITAXMB && m != M_VIDEOS ? LAY_SUB : (m == M_VIDEOS ? LAY_SUB : LAY_COLUMN)); }
 static int menu_owner(int m)
 {
@@ -349,6 +349,7 @@ static int menu_owner(int m)
 	if (m == M_TRACKS) return CAT_MUSIC;
 	if (m == M_FOLDER) return cols_limited() ? CAT_GAME : open_col;   /* a folder opens in the column it is in (a theme without the extra columns: under Game) */
 	if (m == M_VCOL) return CAT_GAME;
+	if (m == M_SEARCH) return search_owner;
 	if (m == M_MEMCARD || m == M_SAVES || m == M_TROPHY) return CAT_GAME;
 	return CAT_SETTINGS;
 }

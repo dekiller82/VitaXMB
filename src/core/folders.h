@@ -366,6 +366,7 @@ static void fill_vcol_menu(int c)
 }
 
 static void lastplayed_refresh(void);
+static void search_refresh(void);                /* core/search.h */
 
 /* The folder rows of a column (the folders in it, by name), added to the menu m. */
 static void add_folder_rows(int m, int col)
@@ -480,6 +481,7 @@ static void rebuild_game_lists(void)
 	cat_refresh_hidden(cat_now);
 	fill_folder_menu(open_folder);
 	if (open_vcol >= 0) fill_vcol_menu(open_vcol);
+	search_refresh();
 	lastplayed_refresh();                                     /* the disc under Memory Stick follows the installed apps */
 }
 

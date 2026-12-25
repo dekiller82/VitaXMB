@@ -36,6 +36,7 @@
 #include "core/artwork.h"
 #include "core/folders.h"
 #include "core/lastplayed.h"
+#include "core/search.h"
 #include "core/appdb.h"
 #include "core/trophy.h"
 #include "core/pspimg.h"
@@ -338,6 +339,20 @@ int main(void)
 				} else if (r > 0 && ime_purpose == IME_COLRENAME && ime_target >= 0 && ime_target < CAT_COUNT) {
 					folder_clean_name(col_title[ime_target], sizeof(col_title[0]), nm);
 					columns_save();
+				} else if (r > 0 && ime_purpose == IME_SEARCH) {
+					if (!search_start(nm)) note_show("%s", T("No games found"));
+					else {
+						dwell_item = NULL; pm_checked = NULL;              /* a second search reuses the rows: the same row can be another game now */
+						if (cur != M_SEARCH && depth < MAX_DEPTH) {        /* the results open like a folder, Circle goes back to where the search began */
+							search_owner = menu_owner(cur);
+							stack[depth++] = cur;
+							prev_menu = cur;
+							cur = M_SEARCH;
+							slide_dir = 1.0f;
+							folder_trans = 1;
+							in_t = 0.0f; out_t = 0.0f;
+						}
+					}
 				} else if (r > 0 && ime_purpose == IME_HEX) {
 					ce_parse(nm);                                            /* anything that is not a colour is ignored */
 				} else if (r > 0 && ime_purpose == IME_RENAMEAPP && ren_id[0]) {
@@ -562,6 +577,7 @@ int main(void)
 				case OPT_UNINSTALL: act = ACT_UNINSTALL_ASK; break;
 				case OPT_CORE:      act = ACT_CORE; break;
 				case OPT_SYSCORE:   act = ACT_SYSCORE; break;
+				case OPT_SEARCH:    act = ACT_SEARCH; break;
 				default:            act = ACT_REFRESH; break;
 				}
 				act_item = opt_item;
@@ -878,6 +894,9 @@ int main(void)
 		case ACT_ORGANIZE:
 			pk_start_organize();
 			break;
+		case ACT_SEARCH:
+			ime_begin(T("Search Games"), cur == M_SEARCH ? search_q : "", IME_SEARCH, -1);      /* from the results: the same words, to change them */
+			break;
 		case ACT_UNINSTALL_DO:
 			if (un_id[0]) {
 				int r = app_uninstall(un_id);
@@ -1008,7 +1027,7 @@ int main(void)
 			if (pic_alpha < 0.002f) pic_alpha = 0.0f;
 		}
 
-		pm_tick(dwell_item, dwell_t, !launching && !opt_open && page_open == PAGE_NONE && !dlg_open && (cur == M_MEMCARD || cur == M_FOLDER || cur == M_VCOL || cur == CAT_GAME || (cur < CAT_COUNT && cur != CAT_SETTINGS)));      /* a PSP game bubble: its film and its sound */
+		pm_tick(dwell_item, dwell_t, !launching && !opt_open && page_open == PAGE_NONE && !dlg_open && (cur == M_MEMCARD || cur == M_FOLDER || cur == M_VCOL || cur == M_SEARCH || cur == CAT_GAME || (cur < CAT_COUNT && cur != CAT_SETTINGS)));      /* a PSP game bubble: its film and its sound */
 
 		/* ---------------- music upkeep ---------------- */
 		if (music_index >= 0 && mus_ready && mus_eof && mus_w == mus_r) {      /* track finished: next one */
