@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds the PSP launcher (needs the pspdev toolchain; see README.md). Run inside WSL / Linux:  bash psp/launcher/build.sh
+# assets/psp/vxmbboot.pbp was built with pspdev v20261001; the same version rebuilds it byte for byte.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/env.sh"

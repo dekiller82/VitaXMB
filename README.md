@@ -219,7 +219,7 @@ Any OpenType/TrueType font can be dropped in as `assets/font.otf`.
 
 VitaXMB lists the PSP and PS1 games Adrenaline can run, even those that have no LiveArea bubble:
 
-- **Where it looks:** ISO and CSO files in `ux0:pspemu/ISO`, and every `EBOOT.PBP` in a folder of `ux0:pspemu/PSP/GAME` (homebrew and PS1 games). The title comes from the game's `PARAM.SFO`; ICON0 and PIC1 are cached in `ux0:data/VitaXMB/psp` after the first read. A game that already has a bubble is not listed twice.
+- **Where it looks:** ISO and CSO files in `ux0:pspemu/ISO`, and every `EBOOT.PBP` in a folder of `ux0:pspemu/PSP/GAME` (PlayStation Store games, homebrew and PS1 games). The title comes from the game's `PARAM.SFO`; ICON0 and PIC1 are cached in `ux0:data/VitaXMB/psp` after the first read. A game that already has a bubble is not listed twice.
 - **Video and sound:** a game's `ICON1.PMF` replaces its icon while the cursor rests on it, and its `SND0.AT3` plays as music, as on the PSP. It is read straight from the ISO / CSO / PBP.
 - **Starting a game without a bubble:** Adrenaline 8 has no way to start an ISO by itself, so VitaXMB uses Adrenaline's *Autorun*: it puts a small PSP program (`ux0:pspemu/PSP/GAME/BOOT/EBOOT.PBP`) in place, sets Adrenaline's start-program option, and starts Adrenaline. The PSP program mounts the game and starts it. VitaXMB puts Adrenaline's option back the next time it starts. If you have the AdrBubbleBooter modules installed, VitaXMB uses a bubble for the games that have one.
 - Adrenaline's own LiveArea bubbles keep working as before.
