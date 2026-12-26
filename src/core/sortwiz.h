@@ -43,27 +43,24 @@ static int sw_layout;
 /* A bubble Adrenaline's tool made (PSPEMU...) starts a game file; whether that game is a PS1 classic is in the file's PARAM.SFO. */
 static int sw_bubble_org(const char *id)
 {
-	static struct { char id[16]; int org; } memo[48];
-	static int n_memo;
-	for (int i = 0; i < n_memo; i++) if (!strcmp(memo[i].id, id)) return memo[i].org;
-	int org = ORG_PSP;
-	for (int i = 0; i < psp_n_bubbles; i++) {
-		if (strcmp(psp_bubbles[i].id, id)) continue;
-		PmSrc src;
-		if (pm_src_open(&src, psp_bubbles[i].path)) {
-			size_t n = 0;
-			uint8_t *sfo = pm_game_file(&src, PM_F_SFO, &n);
-			if (sfo) {
-				char cat[8] = "";
-				if (pm_sfo_string(sfo, n, "CATEGORY", cat, sizeof(cat)) && !strcmp(cat, "ME")) org = ORG_PS1;
-				free(sfo);
-			}
-			pm_src_close(&src);
+	int k = 0;
+	while (k < psp_n_bubbles && strcmp(psp_bubbles[k].id, id)) k++;
+	if (k >= psp_n_bubbles) return ORG_PSP;
+	PspBubble *b = &psp_bubbles[k];
+	if (b->org) return b->org;                                      /* the file is read once */
+	b->org = ORG_PSP;
+	PmSrc src;
+	if (pm_src_open(&src, b->path)) {
+		size_t n = 0;
+		uint8_t *sfo = pm_game_file(&src, PM_F_SFO, &n);
+		if (sfo) {
+			char cat[8] = "";
+			if (pm_sfo_string(sfo, n, "CATEGORY", cat, sizeof(cat)) && !strcmp(cat, "ME")) b->org = ORG_PS1;
+			free(sfo);
 		}
-		break;
+		pm_src_close(&src);
 	}
-	if (n_memo < 48) { snprintf(memo[n_memo].id, sizeof(memo[0].id), "%s", id); memo[n_memo++].org = org; }
-	return org;
+	return b->org;
 }
 
 /* The kind an installed app belongs to, or -1 when it stays where it is. */

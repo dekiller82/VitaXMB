@@ -5,8 +5,9 @@
 /* ------------------------------------------------------------------ */
 
 /* Adrenaline only makes a LiveArea bubble for the games its bubble tool was run for. Games are listed from its folders instead:
- * ux0:pspemu/ISO (ISO and CSO images) and ux0:pspemu/PSP/GAME/<name>/EBOOT.PBP (PSP downloads, PS1 classics, homebrew). A game that
- * already has a bubble stays that bubble's entry. The title, the icon and the background come out of the game's own file (PARAM.SFO,
+ * ux0:pspemu/ISO (ISO and CSO images) and ux0:pspemu/PSP/GAME/<name>/EBOOT.PBP (PSP downloads, PS1 classics, homebrew), and in
+ * the subfolders of both, where a large library is sorted (the category folders of the PSP's plugins, or any others). A game that already has
+ * a bubble stays that bubble's entry. The title, the icon and the background come out of the game's own file (PARAM.SFO,
  * ICON0.PNG, PIC1.PNG); the two pictures are kept as PNG files in ux0:data/VitaXMB/psp for the icon loader.
  *
  * Starting a game: through its own bubble when Adrenaline Bubble Manager's modules are installed, otherwise through VitaXMB's launcher (psp/launcher),
@@ -14,14 +15,34 @@
 
 #define PSP_CACHE_DIR CONFIG_DIR "/psp"
 
-static struct { char id[16]; char path[192]; } psp_bubbles[48];       /* the bubbles Adrenaline's tool made: the game each one starts */
-static int psp_n_bubbles;
+/* the bubbles Adrenaline's tool made and the game each one starts; the array grows with the library. org: ORG_PSP / ORG_PS1 once
+ * sw_bubble_org has looked into the game's file, 0 before */
+typedef struct { char id[16]; char path[256]; unsigned hash; int org; } PspBubble;
+static PspBubble *psp_bubbles;
+static int psp_n_bubbles, psp_cap_bubbles;
 
 static unsigned psp_hash(const char *s)
 {
 	unsigned h = 2166136261u;
 	for (; *s; s++) h = (h ^ (unsigned char)(*s >= 'A' && *s <= 'Z' ? *s + 32 : *s)) * 16777619u;
 	return h;
+}
+
+static void psp_add_bubble(const char *id, const char *game)
+{
+	if (psp_n_bubbles >= psp_cap_bubbles) {
+		int cap = psp_cap_bubbles ? psp_cap_bubbles * 2 : 64;
+		PspBubble *nb = realloc(psp_bubbles, (size_t)cap * sizeof(*nb));
+		if (!nb) { xlog("psp: no memory for more than %d bubbles\n", psp_n_bubbles); return; }
+		memset(nb + psp_cap_bubbles, 0, (size_t)(cap - psp_cap_bubbles) * sizeof(*nb));
+		psp_bubbles = nb; psp_cap_bubbles = cap;
+	}
+	PspBubble *b = &psp_bubbles[psp_n_bubbles++];
+	if (!strcmp(b->id, id) && !strcmp(b->path, game)) return;          /* the same as in the last scan: what is known about it stays */
+	memset(b, 0, sizeof(*b));
+	snprintf(b->id, sizeof(b->id), "%s", id);
+	snprintf(b->path, sizeof(b->path), "%s", game);
+	b->hash = psp_hash(game);
 }
 
 static void psp_find_bubbles(void)
@@ -31,14 +52,10 @@ static void psp_find_bubbles(void)
 	if (d < 0) return;
 	SceIoDirent e;
 	memset(&e, 0, sizeof(e));
-	while (sceIoDread(d, &e) > 0 && psp_n_bubbles < 48) {
+	while (sceIoDread(d, &e) > 0) {
 		if (!strncmp(e.d_name, "PSPEMU", 6) && strcmp(e.d_name, "PSPEMUCFW") && strlen(e.d_name) < 16 && SCE_S_ISDIR(e.d_stat.st_mode)) {
-			char game[192];
-			if (pm_bubble_game(e.d_name, game, sizeof(game))) {
-				snprintf(psp_bubbles[psp_n_bubbles].id, sizeof(psp_bubbles[0].id), "%s", e.d_name);
-				snprintf(psp_bubbles[psp_n_bubbles].path, sizeof(psp_bubbles[0].path), "%s", game);
-				psp_n_bubbles++;
-			}
+			char game[256];
+			if (pm_bubble_game(e.d_name, game, sizeof(game))) psp_add_bubble(e.d_name, game);
 		}
 		memset(&e, 0, sizeof(e));
 	}
@@ -48,8 +65,9 @@ static void psp_find_bubbles(void)
 /* the bubble that starts this game file, or NULL */
 static const char *psp_bubble_for(const char *path)
 {
+	unsigned h = psp_hash(path);
 	for (int i = 0; i < psp_n_bubbles; i++)
-		if (!strcasecmp(psp_bubbles[i].path, path)) return psp_bubbles[i].id;
+		if (psp_bubbles[i].hash == h && !strcasecmp(psp_bubbles[i].path, path)) return psp_bubbles[i].id;
 	return NULL;
 }
 
@@ -136,39 +154,47 @@ static void psp_add_game(const char *path, const char *fallback_name)
 	if (readable) pm_src_close(&src);
 }
 
+#define PSP_ISO_DIR "ux0:pspemu/ISO"
+#define PSP_GAME_DIR "ux0:pspemu/PSP/GAME"
+#define PSP_SUB_DEPTH 4                       /* how many folders deep a game may be below those two */
+
+/* The games in dir and in its subfolders. images: ISO / CSO files; otherwise folders with an EBOOT.PBP. A folder with an EBOOT.PBP is the game itself
+ * and is not searched further (homebrew keeps its own files in there). */
+static void psp_scan_dir(const char *dir, int images, int depth)
+{
+	SceUID d = sceIoDopen(dir);
+	if (d < 0) return;
+	SceIoDirent e;
+	memset(&e, 0, sizeof(e));
+	while (sceIoDread(d, &e) > 0) {
+		char path[256];
+		int is_dir = SCE_S_ISDIR(e.d_stat.st_mode), room = (int)sizeof(path) - (images ? 0 : (int)strlen("/EBOOT.PBP"));
+		if (snprintf(path, sizeof(path), "%s/%s", dir, e.d_name) >= room) {
+			xlog("psp: path too long, left out: %s/%s\n", dir, e.d_name);
+		} else if (is_dir && !images && psp_exists(strcat(path, "/EBOOT.PBP"))) {
+			psp_add_game(path, e.d_name);
+		} else if (is_dir) {
+			path[strlen(dir) + 1 + strlen(e.d_name)] = 0;              /* without the /EBOOT.PBP tried above */
+			/* ISO/VIDEO is where the PSP keeps UMD films: they are not games */
+			if (depth < PSP_SUB_DEPTH && e.d_name[0] != '.' && !(images && depth == 0 && !strcasecmp(e.d_name, "VIDEO"))) psp_scan_dir(path, images, depth + 1);
+		} else if (images && (has_ci(e.d_name, ".iso") || has_ci(e.d_name, ".cso"))) {
+			char name[64];
+			int n = (int)(strrchr(e.d_name, '.') - e.d_name);
+			snprintf(name, sizeof(name), "%.*s", n > 60 ? 60 : n, e.d_name);
+			if (has_ci(e.d_name, ".cso")) psp_note_old_reader(path);
+			psp_add_game(path, name);
+		}
+		memset(&e, 0, sizeof(e));
+	}
+	sceIoDclose(d);
+}
+
 static void scan_psp_games(void)
 {
 	psp_find_bubbles();
 	psp_n_was_hidden = 0;
-	SceIoDirent e;
-	SceUID d = sceIoDopen("ux0:pspemu/ISO");
-	if (d >= 0) {
-		memset(&e, 0, sizeof(e));
-		while (sceIoDread(d, &e) > 0) {
-			if (!SCE_S_ISDIR(e.d_stat.st_mode) && (has_ci(e.d_name, ".iso") || has_ci(e.d_name, ".cso"))) {
-				char path[256], name[64];
-				snprintf(path, sizeof(path), "ux0:pspemu/ISO/%s", e.d_name);
-				snprintf(name, sizeof(name), "%.*s", (int)(strrchr(e.d_name, '.') - e.d_name) > 60 ? 60 : (int)(strrchr(e.d_name, '.') - e.d_name), e.d_name);
-				if (has_ci(e.d_name, ".cso")) psp_note_old_reader(path);
-				psp_add_game(path, name);
-			}
-			memset(&e, 0, sizeof(e));
-		}
-		sceIoDclose(d);
-	}
-	d = sceIoDopen("ux0:pspemu/PSP/GAME");
-	if (d >= 0) {
-		memset(&e, 0, sizeof(e));
-		while (sceIoDread(d, &e) > 0) {
-			if (SCE_S_ISDIR(e.d_stat.st_mode)) {
-				char path[256];
-				snprintf(path, sizeof(path), "ux0:pspemu/PSP/GAME/%s/EBOOT.PBP", e.d_name);
-				if (psp_exists(path)) psp_add_game(path, e.d_name);
-			}
-			memset(&e, 0, sizeof(e));
-		}
-		sceIoDclose(d);
-	}
+	psp_scan_dir(PSP_ISO_DIR, 1, 0);
+	psp_scan_dir(PSP_GAME_DIR, 0, 0);
 }
 
 /* ---- starting a game that has no bubble ---- */
@@ -297,7 +323,7 @@ static const char *psp_bubble_launch_id(const char *id)
 {
 	static char keep[16];
 	if (psp_abm_modules()) return id;
-	char game[192];
+	char game[256];
 	if (!pm_bubble_game(id, game, sizeof(game))) return id;
 	if (!psp_autorun_prepare(game)) { xlog("psp launch: bubble %s: the launcher could not be prepared, trying the bubble\n", id); snprintf(keep, sizeof(keep), "%s", id); return keep; }
 	xlog("psp launch: bubble %s has no helper modules, the launcher starts %s\n", id, game);
@@ -308,9 +334,11 @@ static const char *psp_bubble_launch_id(const char *id)
 static const char *psp_launch_id(const Item *it, int *fallback)
 {
 	*fallback = 0;
-	psp_find_bubbles();
-	const char *own = psp_bubble_for(it->path);
-	if (own && psp_abm_modules()) { xlog("psp launch: %s has its own bubble %s\n", it->path, own); return own; }
+	if (psp_abm_modules()) {                                          /* only then can a bubble start its game, so only then is it worth looking for one */
+		psp_find_bubbles();
+		const char *own = psp_bubble_for(it->path);
+		if (own) { xlog("psp launch: %s has its own bubble %s\n", it->path, own); return own; }
+	}
 	if (!psp_autorun_prepare(it->path)) *fallback = 1;
 	return "PSPEMUCFW";
 }
