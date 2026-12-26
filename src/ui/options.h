@@ -1,9 +1,9 @@
 #pragma once
 
 /* ---- Options panel (triangle) ---- */
-enum { OPT_START, OPT_INFO, OPT_REFRESH, OPT_NEWFOLDER, OPT_SELECT, OPT_RENAME, OPT_DELFOLDER, OPT_REMOVE, OPT_MOVE, OPT_MOVEFOLDER, OPT_ORGANIZE, OPT_TROPHIES, OPT_COLUMNS, OPT_ICON, OPT_UNINSTALL, OPT_RENAMEAPP, OPT_CORE, OPT_SYSCORE };
-static const char *opt_names[18] = { "Start", "Information", "Refresh List", "New Folder", "Select Games",
-                                     "Rename Folder", "Delete Folder", "Remove from Folder", "Move to...", "Move Folder to...", "Organize Apps", "Trophies", "Arrange Columns", "Change Icon", "Uninstall", "Rename", "Core for This Game", "Core for This System" };
+enum { OPT_START, OPT_INFO, OPT_REFRESH, OPT_NEWFOLDER, OPT_SELECT, OPT_RENAME, OPT_DELFOLDER, OPT_REMOVE, OPT_MOVE, OPT_MOVEFOLDER, OPT_ORGANIZE, OPT_TROPHIES, OPT_COLUMNS, OPT_ICON, OPT_UNINSTALL, OPT_RENAMEAPP, OPT_CORE, OPT_SYSCORE, OPT_SEARCH };
+static const char *opt_names[19] = { "Start", "Information", "Refresh List", "New Folder", "Select Games",
+                                     "Rename Folder", "Delete Folder", "Remove from Folder", "Move to...", "Move Folder to...", "Organize Apps", "Trophies", "Arrange Columns", "Change Icon", "Uninstall", "Rename", "Core for This Game", "Core for This System", "Search Games" };
 #define OPT_MAX 18
 
 /* a column that holds apps and folders (everything on the bar but Settings and Game, whose lists are Memory Stick) */
@@ -46,6 +46,12 @@ static int options_for(int m, const Item *it, int *ids, int *folder, int *newcol
 			ids[n++] = OPT_MOVE; ids[n++] = OPT_RENAMEAPP; ids[n++] = OPT_REMOVE; if (app_can_uninstall(it)) ids[n++] = OPT_UNINSTALL;
 		}
 		ids[n++] = OPT_SELECT; ids[n++] = OPT_RENAME; ids[n++] = OPT_ICON; ids[n++] = OPT_MOVEFOLDER; ids[n++] = OPT_DELFOLDER;
+	} else if (m == M_SEARCH) {                                                /* a search result, wherever the app lives */
+		if (app) {
+			ids[n++] = OPT_START; ids[n++] = OPT_INFO;
+			if (troph) ids[n++] = OPT_TROPHIES;
+			ids[n++] = OPT_MOVE; ids[n++] = OPT_RENAMEAPP; if (app_can_uninstall(it)) ids[n++] = OPT_UNINSTALL;
+		}
 	} else if (is_host_col(m)) {
 		if (app) {
 			ids[n++] = OPT_START; ids[n++] = OPT_INFO;
@@ -62,6 +68,14 @@ static int options_for(int m, const Item *it, int *ids, int *folder, int *newcol
 		memmove(ids + at + 2, ids + at, (size_t)(n - at) * sizeof(ids[0]));
 		ids[at] = OPT_CORE; ids[at + 1] = OPT_SYSCORE;
 		n += 2;
+	}
+	if (n < OPT_MAX && m != M_SAVES && (app || is_game_folder(m) || (m < CAT_COUNT && (m == CAT_GAME || m >= CAT_EMU)))) {      /* Search Games: after what is about the app itself; last on a folder (its first entries are its own) */
+		int at = 0;
+		while (at < n && (ids[at] == OPT_START || ids[at] == OPT_INFO || ids[at] == OPT_TROPHIES || ids[at] == OPT_CORE || ids[at] == OPT_SYSCORE)) at++;
+		if (*folder >= 0 && !app) at = n;
+		memmove(ids + at + 1, ids + at, (size_t)(n - at) * sizeof(ids[0]));
+		ids[at] = OPT_SEARCH;
+		n++;
 	}
 	return n;
 }
