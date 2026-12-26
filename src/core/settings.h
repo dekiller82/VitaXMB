@@ -30,6 +30,7 @@ static void setting_text(int id, char *out, size_t n)
 	case SET_AUTOUPDATE: snprintf(out, n, "%s", onoff[auto_update]); break;
 	case SET_BATTPCT: snprintf(out, n, "%s", onoff[batt_pct]); break;
 	case SET_LOCKSKIP: snprintf(out, n, "%s", nla_on ? onoff[nla_lockskip()] : T("Unavailable")); break;
+	case SET_QUITPANEL: snprintf(out, n, "%s", nla_on ? onoff[nla_quitpanel()] : T("Unavailable")); break;
 	case SET_NOLA:    snprintf(out, n, "%s", nla_bundled() ? onoff[nla_on] : T("Unavailable")); break;
 	case SET_CONFIRM: snprintf(out, n, "%s", onoff[confirm_dialogs]); break;
 	case SET_LAUNCH:  snprintf(out, n, "%s", T(launch_names[launch_mode])); break;
@@ -79,6 +80,7 @@ static void setting_change(int id, int dir)
 	case SET_BATTPCT: batt_pct = !batt_pct; break;
 	case SET_NOLA:    nla_toggle(); nla_on = nla_enabled(); break;
 	case SET_LOCKSKIP: if (nla_on) nla_set_lockskip(!nla_lockskip()); else note_show(T("Needs the No LiveArea plugin."), NULL); break;
+	case SET_QUITPANEL: if (nla_on) nla_set_quitpanel(!nla_quitpanel()); else note_show(T("Needs the No LiveArea plugin."), NULL); break;
 	case SET_CONFIRM: confirm_dialogs = !confirm_dialogs; break;
 	case SET_LAUNCH:  launch_mode = (launch_mode + dir + 4) % 4; break;
 	case SET_RETRO:   retro_emu = !retro_emu; break;

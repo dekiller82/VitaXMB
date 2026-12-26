@@ -62,6 +62,7 @@
 #include "ui/info.h"
 #include "ui/updatepage.h"
 #include "ui/dialog.h"
+#include "ui/quitpanel.h"
 #include "ui/options.h"
 #include "ui/chooser.h"
 #include "ui/colorpick.h"
@@ -1131,6 +1132,7 @@ int main(void)
 		uint64_t dk[10] = { 0 }; dk[0] = PNOW(); gly_us = 0; gly_n = 0; shp_us = 0; shp_n = 0; shp_hb = 0;
 		flush_free();
 		text_frame_begin();
+		quitpanel_refresh();                              /* the NoLiveArea plugin's "quit the game?" picture, when it is out of date */
 		dk[1] = PNOW();
 		bg_wave_prepass(t);                               /* the wave's own 480 x 272 picture, before the frame's scene */
 		dk[2] = PNOW();

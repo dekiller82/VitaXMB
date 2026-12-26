@@ -14,6 +14,8 @@
 #define NLA_MARK     "#VitaXMB# "              /* put in front of a plugin line we switched off */
 #define NLA_DIR      "ux0:data/NoLiveArea"
 #define NLA_LOCKFLAG NLA_DIR "/nolockscreen"
+#define NLA_QUITFLAG NLA_DIR "/quitpanel"          /* the PS button in a game asks "quit the game?" (plugin/nolivearea/quitpanel.h) */
+#define NLA_QUITIMG  NLA_DIR "/quitpanel.bin"      /* the panel, drawn by ui/quitpanel.h */
 #define NLA_TOOK_NLS 1
 #define NLA_TOOK_AB  2
 static const char *const nla_configs[2] = { "ux0:tai/config.txt", "ur0:tai/config.txt" };
@@ -255,6 +257,23 @@ static void nla_set_lockskip(int on)
 	nla_reboot_ask = 1;
 }
 
+static int nla_quit_on = -1;       /* the flag file exists; -1: not looked yet (asked at every frame, so not read from the card each time) */
+
+static int nla_quitpanel(void)
+{
+	SceIoStat st;
+	if (nla_quit_on < 0) nla_quit_on = sceIoGetstat(NLA_QUITFLAG, &st) >= 0;
+	return nla_quit_on;
+}
+
+static void nla_set_quitpanel(int on)
+{
+	if (on) { sceIoMkdir("ux0:data", 0777); sceIoMkdir(NLA_DIR, 0777); nla_write(NLA_QUITFLAG, "1", 1); }
+	else sceIoRemove(NLA_QUITFLAG);
+	nla_quit_on = -1;
+	nla_reboot_ask = 1;
+}
+
 static int nla_install(void)
 {
 	int plen;
@@ -309,6 +328,9 @@ static int nla_remove(void)
 	if (rc) return rc;
 	for (int i = 0; i < 2; i++) nla_switch_rivals(nla_configs[i], 1);        /* AutoBoot / NoLockScreen back as they were */
 	sceIoRemove(NLA_LOCKFLAG);
+	sceIoRemove(NLA_QUITFLAG);
+	nla_quit_on = -1;
+	sceIoRemove(NLA_QUITIMG);
 	nla_flag("disable", "1");              /* stops the copy still running in this session */
 	nla_flag("cover", NULL);
 	nla_flag("hide", NULL);
