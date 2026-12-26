@@ -39,6 +39,8 @@ static short folder_icon[MAX_FOLDERS];  /* the picture chosen for a folder: an i
 static vita2d_texture *col_icons[64];   /* the pictures a column or a folder can have (the stock ones, then the systems') */
 static const char *col_icon_name[64];
 static int n_col_icons;
+static unsigned char col_icon_lazy[64];   /* 1 + the system a picture still has to be loaded for */
+static vita2d_texture *col_icon_tex(int i);
 static int n_folders;
 static struct { char id[16]; int folder; int col; } assign[MAX_ASSIGN];
 static int n_assign;
@@ -387,7 +389,7 @@ static void add_folder_rows(int m, int col)
 		else snprintf(sub, sizeof(sub), T(c == 1 ? "%d app" : "%d apps"), c);
 		vita2d_texture *ft = tex_folder;
 		int ic = folder_icon[f] - 1;
-		if (ic >= 0 && ic < n_col_icons && col_icons[ic]) ft = col_icons[ic];
+		if (ic >= 0 && ic < n_col_icons && col_icon_tex(ic)) ft = col_icon_tex(ic);
 		Item *it = add_item(m, KIND_FOLDER, folder_name[f], sub, NULL, ft);
 		if (it) { it->submenu = M_FOLDER; it->value_id = f; }
 	}
@@ -566,12 +568,24 @@ static void col_icons_init(void)
 		if (l[i]) { col_icon_name[n_col_icons] = base_icon_label[i]; col_icons[n_col_icons++] = l[i]; }
 	sys_icon_first = n_col_icons;
 	for (int i = 0; i < N_SYS_ICONS && n_col_icons < 64; i++) {
-		char nm[24];
-		snprintf(nm, sizeof(nm), "sys_%s", sys_icon_slug[i]);
-		vita2d_texture *t = xicon(nm);
 		col_icon_name[n_col_icons] = sys_icon_label[i];
-		col_icons[n_col_icons++] = t ? t : tex_folder;                  /* a missing file keeps its place in the list */
+		col_icon_lazy[n_col_icons] = (unsigned char)(i + 1);            /* the systems' pictures (33 PNGs, ~500 ms) are read when first needed; the list keeps its places */
+		col_icons[n_col_icons++] = NULL;
 	}
+}
+
+/* the picture at index i of col_icons[]; a system's picture is loaded here the first time (a missing file keeps its place: the folder picture) */
+static vita2d_texture *col_icon_tex(int i)
+{
+	if (i < 0 || i >= n_col_icons) return NULL;
+	if (col_icon_lazy[i]) {
+		char nm[24];
+		snprintf(nm, sizeof(nm), "sys_%s", sys_icon_slug[col_icon_lazy[i] - 1]);
+		col_icon_lazy[i] = 0;
+		vita2d_texture *t = xicon(nm);
+		col_icons[i] = t ? t : tex_folder;
+	}
+	return col_icons[i];
 }
 
 /* the index in col_icons[] of a system's picture, or -1 */
@@ -588,7 +602,7 @@ static void col_apply_icons(void)
 {
 	col_icons_init();
 	for (int c = 0; c < CAT_COUNT; c++)
-		cat_tex[c] = col_icon[c] >= 0 && col_icon[c] < n_col_icons ? col_icons[col_icon[c]] : col_tex0[c];
+		cat_tex[c] = col_icon[c] >= 0 && col_icon[c] < n_col_icons ? col_icon_tex(col_icon[c]) : col_tex0[c];
 }
 
 static void columns_save(void)

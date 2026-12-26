@@ -346,7 +346,7 @@ All games of this system	이 기종의 모든 게임
 Core for This Game	이 게임의 코어
 Core for This System	이 기종의 코어
 Keeps the LiveArea out of sight:\n- Turning the Vita on: VitaXMB opens by itself, no LiveArea.\n- Starting a game: the screen stays black while it loads.\n- Closing a game: VitaXMB opens again.\n- AutoBoot / NoLockScreen are off while it is installed.\nPressing the PS button in a game still shows the LiveArea.	LiveArea가 보이지 않게 합니다:\n- Vita를 켜면 LiveArea 없이 VitaXMB가 자동으로 열립니다.\n- 게임을 시작하면 로딩 중 화면이 검게 유지됩니다.\n- 게임을 종료하면 VitaXMB가 다시 열립니다.\n- 설치되어 있는 동안 AutoBoot / NoLockScreen은 꺼집니다.\n게임 중 PS 버튼을 누르면 LiveArea가 표시됩니다.
-VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: it can skip the lock screen, and it takes over\nfrom AutoBoot and NoLockScreen if you use them.\nRemoving NoLiveArea turns them back on.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	VitaXMB가 업데이트되어 NoLiveArea 플러그인을 교체했습니다.\n새 기능: 잠금 화면을 건너뛸 수 있고, AutoBoot와\nNoLockScreen을 쓰고 있다면 그 역할을 대신합니다.\nNoLiveArea를 제거하면 다시 켜집니다.\n이전 버전은 재시작할 때까지 남아 있습니다.\n지금 재시작하여 새 버전을 불러오세요.
+VitaXMB was updated and replaced the NoLiveArea plugin.\nNew: the screen stays black until VitaXMB is drawn.\nHold L + R while the Vita starts to skip the\nplugin that time.\nThe old version stays loaded until the Vita restarts.\nRestart now to load the new version.	VitaXMB가 업데이트되어 NoLiveArea 플러그인을 교체했습니다.\n새 기능: VitaXMB가 표시될 때까지 화면이 검게 유지됩니다.\nVita가 시작되는 동안 L + R을 누르고 있으면\n이번에만 플러그인을 건너뜁니다.\n이전 버전은 재시작할 때까지 남아 있습니다.\n지금 재시작하여 새 버전을 불러오세요.
 AutoBoot / NoLockScreen switched off.	AutoBoot / NoLockScreen을 껐습니다.
 Skip Lock Screen	잠금 화면 건너뛰기
 Skip the lock screen?	잠금 화면을 건너뛸까요?

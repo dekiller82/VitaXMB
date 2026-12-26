@@ -31,28 +31,140 @@ static Glyph      glyphs[GLYPH_SLOTS];
 static int        atlas_x, atlas_y, atlas_row_h;
 static int        atlas_dirty;  /* full: clear at the next frame start */
 
+/* The atlas is 16 MB of GPU-visible memory that has to be cleared: a helper thread does it while this thread opens the font. */
+static void text_wait_font(void);                         /* core/prefetch.h */
+static int atlas_clear_thread(SceSize args, void *argp)
+{
+	(void)args; (void)argp;
+	memset(vita2d_texture_get_datap(atlas), 0, vita2d_texture_get_stride(atlas) * ATLAS_H);
+	return 0;
+}
+
+/* The 3.7 MB font is no longer read whole at start (the memory card is the slow part of start-up). FreeType reads it from the
+ * file as glyphs are needed, and HarfBuzz gets each table it asks for (cmap, GSUB, hmtx...) through FreeType, once. */
+static hb_blob_t *ft_ref_table(hb_face_t *f, hb_tag_t tag, void *user)
+{
+	(void)f;
+	FT_Face face = user;
+	FT_ULong len = 0;
+	if (FT_Load_Sfnt_Table(face, tag, 0, NULL, &len) || !len) return NULL;
+	FT_Byte *b = malloc(len);
+	if (!b) return NULL;
+	if (FT_Load_Sfnt_Table(face, tag, 0, b, &len)) { free(b); return NULL; }
+	return hb_blob_create((const char *)b, (unsigned)len, HB_MEMORY_MODE_WRITABLE, b, free);
+}
+
+/* ---- the font file as FreeType's stream ----
+ * Opening the 3.7 MB font through stdio cost 0.44 s at every start (FreeType reads the CFF tables in small pieces, each one a call to the
+ * memory card). The stream reads through a cache of 64 KB blocks instead. */
+#define FTF_BLK 65536
+#define FTF_NB 4
+static SceUID ftf_fd = -1;
+static char ftf_path[64];
+static unsigned long ftf_size;
+static uint8_t *ftf_blk[FTF_NB];
+static long ftf_at[FTF_NB] = { -1, -1, -1, -1 };
+static unsigned ftf_use[FTF_NB], ftf_tick, ftf_reads;
+static FT_StreamRec ftf_stream;
+/* one block into dst; a handle that no longer works (after standby, for instance) is opened again once: a failed read would leave letters blank for good */
+static int ftf_block(uint8_t *dst, unsigned long at, unsigned long want)
+{
+	for (int go = 0; go < 2; go++) {
+		if (go) { if (ftf_fd >= 0) sceIoClose(ftf_fd); ftf_fd = sceIoOpen(ftf_path, SCE_O_RDONLY, 0); }
+		if (ftf_fd >= 0 && sceIoLseek32(ftf_fd, (int)at, SCE_SEEK_SET) >= 0 && sceIoRead(ftf_fd, dst, (SceSize)want) == (int)want) return 1;
+	}
+	return 0;
+}
+static unsigned long ftf_read(FT_Stream st, unsigned long off, unsigned char *buf, unsigned long n)
+{
+	(void)st;
+	if (n == 0) return off <= ftf_size ? 0 : 1;                       /* a seek: 0 = fine */
+	if (off >= ftf_size) return 0;
+	if (n > ftf_size - off) n = ftf_size - off;
+	unsigned long done = 0;
+	while (done < n) {
+		unsigned long at = off + done, blk = at - at % FTF_BLK;
+		int k = -1;
+		for (int i = 0; i < FTF_NB; i++) if (ftf_at[i] == (long)blk) { k = i; break; }
+		if (k < 0) {                                                  /* least recently used block */
+			k = 0;
+			for (int i = 1; i < FTF_NB; i++) if (ftf_use[i] < ftf_use[k]) k = i;
+			if (!ftf_blk[k] && !(ftf_blk[k] = malloc(FTF_BLK))) return done;
+			ftf_at[k] = -1;
+			unsigned long want = ftf_size - blk < FTF_BLK ? ftf_size - blk : FTF_BLK;
+			if (!ftf_block(ftf_blk[k], blk, want)) return done;
+			ftf_at[k] = (long)blk; ftf_reads++;
+		}
+		ftf_use[k] = ++ftf_tick;
+		unsigned long in = at - blk, c = FTF_BLK - in;
+		if (c > n - done) c = n - done;
+		if (blk + in + c > ftf_size) c = ftf_size - blk - in;
+		memcpy(buf + done, ftf_blk[k] + in, c);
+		done += c;
+	}
+	return done;
+}
+static int ftf_open(const char *path)
+{
+	ftf_fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+	if (ftf_fd < 0) return 0;
+	int sz = sceIoLseek32(ftf_fd, 0, SCE_SEEK_END);
+	if (sz <= 0) { sceIoClose(ftf_fd); ftf_fd = -1; return 0; }
+	ftf_size = (unsigned long)sz;
+	snprintf(ftf_path, sizeof(ftf_path), "%s", path);
+	memset(&ftf_stream, 0, sizeof(ftf_stream));
+	ftf_stream.size = ftf_size;
+	ftf_stream.read = ftf_read;
+	FT_Open_Args oa; memset(&oa, 0, sizeof(oa));
+	oa.flags = FT_OPEN_STREAM; oa.stream = &ftf_stream;
+	if (FT_Open_Face(ft_lib, &oa, 0, &ft_face)) { ft_face = NULL; sceIoClose(ftf_fd); ftf_fd = -1; return 0; }
+	return 1;
+}
+
 static int text_init(const char *path)
 {
-	SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-	if (fd < 0) return 0;
-	int size = sceIoLseek32(fd, 0, SCE_SEEK_END);
-	sceIoLseek32(fd, 0, SCE_SEEK_SET);
-	ft_data = malloc(size);
-	if (!ft_data || sceIoRead(fd, ft_data, size) != size) { sceIoClose(fd); return 0; }
-	sceIoClose(fd);
-
-	if (FT_Init_FreeType(&ft_lib)) return 0;
-	if (FT_New_Memory_Face(ft_lib, ft_data, size, 0, &ft_face)) return 0;
-	{
+	int size;
+	atlas = vita2d_create_empty_texture(ATLAS_W, ATLAS_H);
+	SceUID clr = -1;
+	if (atlas) {
+		clr = sceKernelCreateThread("xmb_atlas", atlas_clear_thread, 0x10000110, 0x4000, 0, 0, NULL);
+		if (clr >= 0) sceKernelStartThread(clr, 0, NULL);
+	}
+	TL("  text: atlas made, clear thread started");
+	text_wait_font();                                          /* (the font file is read by a helper thread, core/prefetch.h) */
+	TL("  text: helper thread A joined");
+	int ok = 0;
+	if (!FT_Init_FreeType(&ft_lib) && ftf_open(path)) {          /* from the file, on demand (64 KB blocks, ftf_read) */
+		hb_face_t *face = hb_face_create_for_tables(ft_ref_table, ft_face, NULL);
+		hb_face_set_upem(face, ft_face->units_per_EM);
+		hb_face_set_glyph_count(face, (unsigned)ft_face->num_glyphs);
+		hb_fnt = hb_font_create(face);
+		hb_face_destroy(face);
+		ok = 2;
+	}
+	else {
+		SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+		if (fd >= 0) {
+			size = sceIoLseek32(fd, 0, SCE_SEEK_END);
+			sceIoLseek32(fd, 0, SCE_SEEK_SET);
+			ft_data = malloc(size);
+			ok = ft_data && sceIoRead(fd, ft_data, size) == size;
+			sceIoClose(fd);
+		}
+	}
+	if (ok == 1) ok = (ft_lib || !FT_Init_FreeType(&ft_lib)) && !FT_New_Memory_Face(ft_lib, ft_data, size, 0, &ft_face);
+	if (ok == 1) {
 		hb_blob_t *blob = hb_blob_create((const char *)ft_data, size, HB_MEMORY_MODE_READONLY, NULL, NULL);
 		hb_face_t *face = hb_face_create(blob, 0);
 		hb_fnt = hb_font_create(face);
 		hb_blob_destroy(blob);
 	}
-	atlas = vita2d_create_empty_texture(ATLAS_W, ATLAS_H);
-	if (!atlas) return 0;
+	{ char m[64]; snprintf(m, sizeof(m), "  text: font face open (%u card reads)", ftf_reads); TL(m); }
+	if (clr >= 0) { sceKernelWaitThreadEnd(clr, NULL, NULL); sceKernelDeleteThread(clr); }
+	else if (atlas) memset(vita2d_texture_get_datap(atlas), 0, vita2d_texture_get_stride(atlas) * ATLAS_H);
+	TL("  text: atlas clear joined");
+	if (!ok || !atlas) return 0;
 	vita2d_texture_set_filters(atlas, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-	memset(vita2d_texture_get_datap(atlas), 0, vita2d_texture_get_stride(atlas) * ATLAS_H);
 	return 1;
 }
 
