@@ -713,3 +713,8 @@ ENTRIES += [
     ('Cross', O('×ボタン', 'Croix', 'Cruz', 'Kreuz', 'Croce', 'Kruis', 'Cruz', 'Крест', '×버튼', '✕鈕', '✕键')),
     ('Circle', O('○ボタン', 'Rond', 'Círculo', 'Kreis', 'Cerchio', 'Rondje', 'Círculo', 'Круг', '○버튼', '○鈕', '○键')),
 ]
+
+ENTRIES += [
+    ('Quit Game Panel (beta)', O('ゲーム終了パネル（ベータ）', 'Panneau Quitter le jeu (bêta)', 'Panel para salir del juego (beta)', 'Spiel-beenden-Dialog (Beta)', 'Pannello Esci dal gioco (beta)', 'Venster Spel afsluiten (bèta)', 'Painel de sair do jogo (beta)', 'Панель выхода из игры (бета)', '게임 종료 패널 (베타)', '結束遊戲面板（測試版）', '退出游戏面板（测试版）')),
+    ('Do you want to quit the game?', O('ゲームを終了しますか？', 'Voulez-vous quitter le jeu ?', '¿Quieres salir del juego?', 'Möchten Sie das Spiel beenden?', 'Uscire dal gioco?', 'Wilt u het spel afsluiten?', 'Deseja sair do jogo?', 'Выйти из игры?', '게임을 종료하시겠습니까?', '要結束遊戲嗎？', '要退出游戏吗？')),
+]

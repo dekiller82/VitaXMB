@@ -486,6 +486,7 @@ Tested on one console: an SD2Vita as `ux0:` plus a real memory card mounted as `
 | Confirmation Dialogs | On / Off | asks before leaving the XMB |
 | Confirm Button | Cross / Circle | the button that confirms; the other one goes back |
 | Skip Lock Screen | On / Off | with the NoLiveArea plugin installed: no lock screen at boot or after standby (also skips a passcode); needs a restart |
+| Quit Game Panel (beta) | On / Off | with the NoLiveArea plugin installed: the PS button in a game asks *Do you want to quit the game?* over the paused game instead of opening the LiveArea; needs a restart |
 | Game Launch Method | A-D | the system call and flag used to start a title |
 | Photo / Music / Video / Network Category | Shown / Hidden | hides that category from the bar; Settings and Game always stay |
 | Arrange Columns | (opens) | reorder, rename, hide, change the picture of, add and delete columns |
@@ -508,10 +509,11 @@ Since 1.7 the plugin also watches the shell's own list of running apps, using on
 - Installing copies `NoLiveArea.suprx` to `ur0:tai/`, adds one line under `*main` in `ur0:tai/config.txt` (the first copy of your config is kept as `config.txt.bak_nolivearea`) and creates its switch files in `ux0:data/NoLiveArea`. Restart the Vita afterwards; taiHEN reads the list at start.
 - Black until it is ready: when the plugin starts VitaXMB (at power-on or after a game) with the screen off, the screen comes back when VitaXMB has drawn its first picture (it writes `ux0:data/NoLiveArea/vxready`), or after 10 seconds at the latest.
 - Rescue: hold **L + R** while the Vita starts and the plugin does nothing that time, so the stock Vita menu comes up.
+- **Quit Game Panel (beta, off by default).** Turn it on in *VitaXMB Settings* and restart. The PS button in a game then shows the PSP's question over the paused game, in VitaXMB's language: *No* goes back to the game, *Yes* closes it and opens VitaXMB. VitaXMB draws the panel in advance (`ux0:data/NoLiveArea/quitpanel.bin`) and the plugin shows it from inside the system shell, so it needs no kernel plugin. If the panel cannot be drawn, or nobody answers for a minute, the LiveArea is there as before; if the shell does not survive it, it switches itself off at the next start. It is **not tested on a real Vita yet**, works on the Vita's own 960 x 544 screen only, and leaves Adrenaline alone.
 - Kill switch: an empty file named `disable` in `ux0:data/NoLiveArea` stops it. Removing it from the Settings row deletes the config line again. An empty file `return.off` in `ux0:data/VitaXMB` turns off only the 1.7 safety net and retry.
 - Fail-safe (1.7.1): if `ux0:app/VXMB00001` is missing (VitaXMB uninstalled, or an update that did not finish) the plugin launches nothing and hides nothing, so a closed app is not answered with "can't find the app". It resumes by itself when VitaXMB is installed again.
 - Updates: when VitaXMB is updated, the next start copies the bundled plugin over the installed one and shows a **Restart required** screen that says what changed in the plugin; the new build only loads after the restart.
-- Limits: tested on firmware 3.65 only. Pressing the PS button inside a game still opens the stock LiveArea (inside VitaXMB it no longer does). A plugin that edits the system shell can in the worst case make the console crash at start: keep a way to edit `ur0:tai/config.txt` from a PC (or use Safe Mode) before trying it.
+- Limits: tested on firmware 3.65 only. Pressing the PS button inside a game still opens the stock LiveArea unless *Quit Game Panel* is on (inside VitaXMB it no longer does). A plugin that edits the system shell can in the worst case make the console crash at start: keep a way to edit `ur0:tai/config.txt` from a PC (or use Safe Mode) before trying it.
 
 **Settings > Theme Settings > Custom Theme (beta)**: Off or one of the PSP themes found, see [Custom themes (beta)](#custom-themes-beta).
 
@@ -866,6 +868,7 @@ VitaXMB is released under the **GNU GPL v3** (see `LICENSE`).
 - [retroarch-assets](https://github.com/libretro/retroarch-assets) by the libretro team (CC BY 4.0): the monochrome system icons (`xmb/monochrome`) are the outlines of the retro systems' icons in `assets/icons/tex_sys_*.png`. They were recoloured and bevelled, and their small details were left out, by `tools/make_system_icons.py`.
 - [VitaShell](https://github.com/TheOfficialFloW/VitaShell) by TheFloW (GPL-3.0) and [CopyIcons](https://github.com/cy33hc/copyicons) by cy33hc (GPL-3.0): the user-module header, the import stub and the PFS-mount approach used for artwork decryption, and the way packages are installed (system installer plus a helper app, as in VitaShell's own updater).
 - [NoLockScreen](https://github.com/devnoname120/NoLockScreen) by devnoname120 (GPL-3.0), after TheFloW's [VitaTweaks](https://github.com/TheOfficialFloW/VitaTweaks): the lock screen patch and the code that finds where to apply it, used by NoLiveArea's *Skip Lock Screen*.
+- Asaplecto ([pull request 12](https://github.com/dekiller82/VitaXMB/pull/12)): the first PSP-like Home panel for VitaXMB. How NoLiveArea's *Quit Game Panel* resumes and closes the game and keeps the buttons from the shell follows it.
 - [RetroFlow Launcher](https://github.com/jimbob4000/RetroFlow-Launcher) by jimbob4000: the list of RetroArch and Emu4Vita+ cores for each system, and the ways of starting them.
 - [Asaplecto](https://github.com/Asaplecto): the faster start-up, the return to the same place after a game, and the NoLiveArea plugin's wait for VitaXMB's first picture and L + R rescue ([pull request 12](https://github.com/dekiller82/VitaXMB/pull/12)).
 - [vita-uriCaller](https://github.com/Freakler/vita-uriCaller) for the list of system URIs.

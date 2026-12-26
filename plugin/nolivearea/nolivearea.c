@@ -378,6 +378,11 @@ static void set_root_alpha(float alpha) {
   ((void (*)(void *, int, int, int, float))(text_base + (0x8145d398 - 0x81000000)))(root, 0, 2, 0, alpha);
 }
 
+/* the quit panel, see quitpanel.h */
+static int qp_busy(void);
+static void qp_ps_press(void);
+static void qp_app_front(unsigned id);
+
 static void hide_tick(void) {
   if (hide_state == 2) return;
   if (hide_state == 0) {
@@ -504,7 +509,13 @@ static volatile unsigned psAt, lastPs, psLaunchedAt;
 /* fresh app-id lookups: one = a launch (cover the loading screen), a burst of 3+ within a few
  * ms = the shell building LiveArea for a PS press (then, with a game running, start VitaXMB) */
 static volatile unsigned fresh_t[8], fresh_n, decideAt;
-static void fresh_note(void) { unsigned t = now_ms(); fresh_t[fresh_n++ & 7] = t ? t : 1; if (!decideAt) decideAt = t + 100; }
+static void fresh_note(void) {
+  unsigned t = now_ms(); int c = 0;
+  fresh_t[fresh_n++ & 7] = t ? t : 1;
+  if (!decideAt) decideAt = t + 100;
+  for (int i = 0; i < 8; i++) if (fresh_t[i] && t - fresh_t[i] < 400) c++;
+  if (c == 3) qp_ps_press();
+}
 static int game_active(void) { for (int i = 0; i < 16; i++) if (act[i] && !is_vx(act[i])) return 1; return 0; }
 
 /* ---- v2: a hook on the shell's per-frame task ----
@@ -605,7 +616,7 @@ static void on_activate(unsigned id) {
   vx_wait_until = 0;
   cover_release();
 }
-OBSA(Activate, act_add(a); pendingAt = 0; vxSeen = 1; vx_left_at = 0; early_ok(); hide_release(); on_activate(a))
+OBSA(Activate, act_add(a); pendingAt = 0; vxSeen = 1; vx_left_at = 0; early_ok(); hide_release(); on_activate(a); qp_app_front(a))
 OBSA(Deactivate, act_del(a); if (is_vx(a)) vx_left_at = now_ms())
 /* VitaXMB writes ADR_FLAG just before it starts Adrenaline (PSPEMUCFW). Adrenaline 8.0.2 froze the Vita on
  * its second launch (kernel module loaded) after the display cover switched the screen off and on again, so
@@ -721,6 +732,8 @@ static void poll_tick(void) {
   launch_schedule("poll relaunch", 0);
 }
 
+#include "quitpanel.h"
+
 /* An app (not VitaXMB) was destroyed: the shell would now show LiveArea. Start VitaXMB instead.
  * The disable file stops it; at most one launch per 3 s. */
 
@@ -798,6 +811,7 @@ static int watchdog(SceSize args, void *argp) {
     if (cover_want && !covering) {
       cover_want = 0;
       if (adr_until && now_ms() < adr_until) { put("cover skipped (adrenaline)\n"); goto nocover; }
+      if (qp_busy()) goto nocover;                                /* the quit panel hides the LiveArea itself, without switching the screen off */
       SceUID cf = sceIoOpen(COVER_FLAG, SCE_O_RDONLY, 0), df = sceIoOpen(DISABLE_FILE, SCE_O_RDONLY, 0);
       if (cf >= 0) sceIoClose(cf);
       if (df >= 0) sceIoClose(df);
@@ -934,6 +948,7 @@ int module_start(SceSize args, const void *argp) {
 #endif
   fr_install();
   lock_install();
+  qp_install();
   hv_mode = (fr_h >= 0 && file_exists(HIDE_MODE_FLAG));
   put(hv_mode ? "mode: hide the shell picture\n" : "mode: black screen cover (display off)\n");
   /* cgd_install() is deferred to the watchdog thread (after the shell is ready): the shell loads
