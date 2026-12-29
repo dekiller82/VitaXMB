@@ -286,6 +286,7 @@ static int nla_install(void)
 	sceIoMkdir(NLA_DIR, 0777);
 	nla_flag("disable", NULL);
 	nla_flag("cover", "1");
+	nla_flag("early.died", NULL);          /* a fresh install may try the early launch again */
 	nla_flag("earlylaunch", "8000");
 	return 0;
 }
@@ -338,6 +339,10 @@ static void nla_refresh(void)
 		if (chk && il == bl && memcmp(chk, b, (size_t)bl) == 0) {
 			nla_restart_needed = 1;
 			nla_write(NLA_SWAPPED, "1", 1);
+			/* Plugins up to 1.11.0 switched the early launch off for good after one start that opened nothing. Switch it on again,
+			 * unless the plugin noted a real crash. */
+			SceIoStat st;
+			if (sceIoGetstat(NLA_DIR "/earlylaunch", &st) < 0 && sceIoGetstat(NLA_DIR "/early.died", &st) < 0) nla_flag("earlylaunch", "8000");
 		}
 		free(chk);
 	}

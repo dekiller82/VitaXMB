@@ -13,6 +13,7 @@
 #include <psp2/power.h>
 #include <psp2/appmgr.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/kernel/sysmem.h>
 #include <stdarg.h>
 
 /* NLA_DEBUG (cmake -DNLA_DEBUG=ON) adds the tracing hooks, the per-event log and the one-shot probes; the release build has none of them */
@@ -53,7 +54,10 @@ static volatile unsigned readyAt;
 static volatile int vxSeen;  /* an app was activated since boot (VitaXMB, at boot) */
 #define EARLY_FLAG LOGDIR "/earlylaunch"
 #define EARLY_PENDING LOGDIR "/early.pending"
+#define EARLY_DIED LOGDIR "/early.died"        /* a start really crashed: VitaXMB does not switch the early launch on again by itself */
+#define EARLY_SURVIVED_MS 20000                /* a crash comes right after the launch; a shell still running after this did not crash */
 static volatile int early_done, early_dead;
+static volatile unsigned early_at;             /* when the early launch was made, 0 = none to watch */
 static void early_ok(void) { if (!early_dead) sceIoRemove(EARLY_PENDING); }
 static volatile unsigned vxId;
 
@@ -406,6 +410,9 @@ static void hide_release(void) {
 #define COVER_FLAG LOGDIR "/cover"
 #define COVER_PENDING LOGDIR "/cover.pending"
 static volatile int cover_want, covering, cover_dead;
+/* PlayStation TV: switching the display off also drops the Bluetooth controller (reported on 3.65; it stays connected without the cover), and
+ * hide mode left every app black there. So on a PSTV neither is used and the LiveArea shows for a moment. */
+static int is_tv;
 static volatile unsigned cover_until, release_at, vx_left_at;
 static unsigned vxids[8]; static int nvx;
 static int is_vx(unsigned id) { for (int i = 0; i < nvx; i++) if (vxids[i] == id) return 1; return 0; }
@@ -417,7 +424,7 @@ static volatile int hv_mode;                       /* the flag existed at start 
 static void hv_request(unsigned ms);
 static void hv_release(void);
 static void cover_request(unsigned ms) {
-  if (!vx_installed()) return;
+  if (is_tv || !vx_installed()) return;
   if (hv_mode) { hv_request(ms); return; }
   if (cover_dead && ms > 8000) ms = 8000; cover_until = now_ms() + ms; release_at = 0; cover_want = 1;
 }
@@ -758,10 +765,16 @@ static int watchdog(SceSize args, void *argp) {
           SceUID pf = sceIoOpen(EARLY_PENDING, SCE_O_WRONLY | SCE_O_CREAT, 0777);
           if (pf >= 0) sceIoClose(pf);
           put("early launch\n");
+          early_at = now_ms();
           launch_schedule("early", 0);          /* started from the shell's main thread by the frame hook */
           if (fr_h < 0) do_launch();            /* no frame hook: this thread starts it, as before */
         }
       }
+    }
+    /* Nothing opened, but the shell is still alive: that was no crash, so the next start may try again. */
+    if (early_at && now_ms() - early_at >= EARLY_SURVIVED_MS) {
+      early_at = 0;
+      if (!vxSeen) { early_ok(); put("early launch: no app opened, the shell survived, kept on\n"); }
     }
     if (cover_want && !covering) {
       cover_want = 0;
@@ -857,7 +870,11 @@ int module_start(SceSize args, const void *argp) {
         SceUID wf = sceIoOpen(EARLY_FLAG, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
         if (wf >= 0) { sceIoWrite(wf, "8000", 4); sceIoClose(wf); }
         put("early.pending found: an early launch before 8 s died, back to 8000 ms\n");
-      } else { sceIoRemove(EARLY_FLAG); early_dead = 1; put("early.pending found: last early launch died, feature disabled\n"); } } }
+      } else {
+        sceIoRemove(EARLY_FLAG); early_dead = 1;
+        SceUID xf = sceIoOpen(EARLY_DIED, SCE_O_WRONLY | SCE_O_CREAT, 0777);
+        if (xf >= 0) sceIoClose(xf);
+        put("early.pending found: last early launch died, feature disabled\n"); } } }
   { SceUID hp = sceIoOpen(HIDE_PENDING, SCE_O_RDONLY, 0);
     if (hp >= 0) { sceIoClose(hp); sceIoRemove(HIDE_PENDING); hv_dead = 1;
       put("hide.pending found: last run ended hidden, hides limited to 8 s this boot\n"); } }
@@ -886,8 +903,9 @@ int module_start(SceSize args, const void *argp) {
 #endif
   fr_install();
   lock_install();
-  hv_mode = (fr_h >= 0 && file_exists(HIDE_MODE_FLAG));
-  put(hv_mode ? "mode: hide the shell picture\n" : "mode: black screen cover (display off)\n");
+  is_tv = sceKernelGetModel() == SCE_KERNEL_MODEL_VITATV;
+  hv_mode = (!is_tv && fr_h >= 0 && file_exists(HIDE_MODE_FLAG));
+  put(is_tv ? "mode: PlayStation TV, display stays on, no cover\n" : hv_mode ? "mode: hide the shell picture\n" : "mode: black screen cover (display off)\n");
   /* cgd_install() is deferred to the watchdog thread (after the shell is ready): the shell loads
    * common_gui_dialog itself, so its imports are not resolved yet while this module starts. */
   SceUID th = sceKernelCreateThread("NoLiveAreaWD", watchdog, 0x10000100, 0x4000, 0, 0, NULL);
