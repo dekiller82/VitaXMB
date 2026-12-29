@@ -496,7 +496,7 @@ Tested on one console: an SD2Vita as `ux0:` plus a real memory card mounted as `
 
 ## NoLiveArea plugin (beta)
 
-VitaXMB carries an optional taiHEN plugin, **NoLiveArea** (source in `plugin/nolivearea`, built file in `assets/plugin`). It runs inside the system shell and keeps the LiveArea out of sight: the shell's picture is kept invisible while the console starts, while a game starts and when a game closes, VitaXMB is started about 8 seconds after the console turns on, and it comes back when a game ends. (Older versions switched the screen off instead; that is still the fallback when the shell is not the expected version.)
+VitaXMB carries an optional taiHEN plugin, **NoLiveArea** (source in `plugin/nolivearea`, built file in `assets/plugin`). It runs inside the system shell and keeps the LiveArea out of sight: the screen is switched off while a game starts and when a game closes, VitaXMB is started about 8 seconds after the console turns on, and it comes back when a game ends. On a PlayStation TV the screen stays on, because switching it off disconnects the controller, so the LiveArea shows for a moment there.
 
 Since 1.7 the plugin also watches the shell's own list of running apps, using only public calls. VitaXMB leaves a small marker file (`ux0:data/VitaXMB/launch.req`) when it starts a game; if that game ends without the shell reporting it, VitaXMB is still brought back, and if a launch of VitaXMB only opens its LiveArea page the plugin launches it once more. The release plugin is also smaller: its debug hooks and event logging are only built with `-DNLA_DEBUG=ON`.
 
